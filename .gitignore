@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-node_modules/
-dist/
-backend/adaptivetrip.db
-backend/evaluation_results.json
-.env
