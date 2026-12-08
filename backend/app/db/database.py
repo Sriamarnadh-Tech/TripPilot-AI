@@ -1,152 +1,116 @@
+"""Engine and session management for the primary database.
 
+The connection URL comes exclusively from configuration. PostgreSQL is the
+primary database; SQLite is supported for local test runs because the models
+use portable column types.
 """
-Database connection and session management for Trip Pilot AI.
 
-Initializes the SQLAlchemy engine explicitly during application startup.
-Provides database sessions and connection verification.
-"""
+from __future__ import annotations
 
-import logging
-from threading import RLock
-from collections.abc import Generator
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Optional
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
-from app.db.base import Base
 
-# Importing the models registers their tables on Base.metadata so
-# that table creation and future migrations can discover them.
-from app.models import (  # noqa: F401
-    password_reset_token,
-    refresh_token,
-    user,
-)
+_engine: Optional[Engine] = None
+_session_factory: Optional[sessionmaker[Session]] = None
 
 
-logger = logging.getLogger("trip_pilot_ai.database")
+def _configure_sqlite(engine: Engine) -> None:
+    """Relax SQLite threading restrictions for FastAPI's threadpool."""
 
-_engine: Engine | None = None
-_session_factory: sessionmaker[Session] | None = None
-_engine_lock = RLock()
-
-
-def initialize_database(settings: Settings | None = None) -> None:
-    """
-    Initialize the database engine and session factory.
-
-    Args:
-        settings: Application settings. Loads configured settings
-            when no settings object is provided.
-
-    Raises:
-        RuntimeError: If database initialization fails.
-    """
-
-    global _engine, _session_factory
-
-    with _engine_lock:
-        if _engine is not None:
-            return
-
-        application_settings = settings or get_settings()
-
-        try:
-            engine = create_engine(
-                application_settings.database_url,
-                pool_pre_ping=True,
-            )
-
-            session_factory = sessionmaker(
-                bind=engine,
-                autoflush=False,
-                expire_on_commit=False,
-            )
-
-            _engine = engine
-            _session_factory = session_factory
-
-            # create_all only issues DDL for missing tables, so it is
-            # safe to call on every startup until Alembic is introduced.
-            Base.metadata.create_all(bind=engine)
-
-            logger.info(
-                "Database engine initialized and tables verified."
-            )
-
-        except Exception:
-            logger.exception("Database initialization failed.")
-            raise
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
 
 
-def get_database_engine() -> Engine:
-    """
-    Return the initialized SQLAlchemy engine.
+def create_db_engine(settings: Optional[Settings] = None) -> Engine:
+    """Create a new SQLAlchemy engine from settings."""
+    cfg = settings or get_settings()
+    url = cfg.database_url
+    kwargs: dict[str, object] = {
+        "echo": cfg.db_echo,
+        "pool_pre_ping": True,
+    }
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+        # SQLite has no pool sizing worth tuning in-process.
+        kwargs.pop("pool_pre_ping")
+    else:
+        kwargs.update(
+            {
+                "pool_size": cfg.db_pool_size,
+                "max_overflow": cfg.db_max_overflow,
+                "pool_timeout": cfg.db_pool_timeout_seconds,
+            }
+        )
 
-    Raises:
-        RuntimeError: If the database has not been initialized.
-    """
+    engine = create_engine(url, **kwargs)
+    if url.startswith("sqlite"):
+        _configure_sqlite(engine)
+    return engine
 
+
+def get_engine() -> Engine:
+    """Return the process-wide engine, creating it on first use."""
+    global _engine
     if _engine is None:
-        raise RuntimeError("Database has not been initialized.")
-
+        _engine = create_db_engine()
     return _engine
 
 
-def verify_database_connection() -> None:
-    """
-    Verify database connectivity using a lightweight SQL query.
-
-    Raises:
-        RuntimeError: If the database has not been initialized.
-    """
-
-    engine = get_database_engine()
-
-    with engine.connect() as connection:
-        connection.execute(text("SELECT 1"))
-
-    logger.info("Database connection verified.")
-
-
-def get_db() -> Generator[Session, None, None]:
-    """
-    Provide a database session to a FastAPI dependency.
-
-    Yields:
-        Session: Active SQLAlchemy database session.
-
-    Raises:
-        RuntimeError: If the database has not been initialized.
-    """
-
+def get_session_factory() -> sessionmaker[Session]:
+    """Return the process-wide session factory."""
+    global _session_factory
     if _session_factory is None:
-        raise RuntimeError("Database session factory is not initialized.")
+        _session_factory = sessionmaker(
+            bind=get_engine(),
+            expire_on_commit=False,
+            autoflush=False,
+        )
+    return _session_factory
 
-    db = _session_factory()
 
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency yielding a database session with safe teardown."""
+    session = get_session_factory()()
     try:
-        yield db
+        yield session
+        session.commit()
     except Exception:
-        db.rollback()
+        session.rollback()
         raise
     finally:
-        db.close()
+        session.close()
 
 
-def dispose_database() -> None:
-    """Dispose of the database engine and reset database globals."""
+@contextmanager
+def session_scope(settings: Optional[Settings] = None) -> Iterator[Session]:
+    """Context manager providing a transactional session for services/tests."""
+    factory = get_session_factory()
+    session = factory()
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
+
+def reset_engine() -> None:
+    """Dispose the cached engine (used by tests to rebind the database)."""
     global _engine, _session_factory
-
-    with _engine_lock:
-        if _engine is not None:
-            _engine.dispose()
-
-        _engine = None
-        _session_factory = None
-
-    logger.info("Database engine disposed.")
-    
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _session_factory = None

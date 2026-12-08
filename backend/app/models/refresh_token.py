@@ -1,88 +1,60 @@
+"""Refresh token model with rotation families and reuse detection."""
 
-"""
-Refresh-token database model for Trip Pilot AI.
+from __future__ import annotations
 
-Stores refresh-token identifiers and lifecycle information required
-for token rotation, revocation, expiration checks, and reuse detection.
-
-Raw JWT refresh tokens are never stored in the database.
-"""
-
+import uuid
 from datetime import datetime
-from uuid import UUID
+from typing import Optional
 
-from sqlalchemy import (
-    DateTime,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Uuid,
-    func,
-)
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base
+from app.db.base import Base, TimestampMixin
 
 
-class RefreshToken(Base):
-    """Represent a persisted refresh-token record."""
+class RefreshToken(TimestampMixin, Base):
+    """An issued refresh token.
+
+    Only the SHA-256 hash of the token is persisted. ``family_id`` links the
+    tokens produced by one login chain: rotation issues a new row in the same
+    family, and presenting a rotated (already-used) token revokes the family.
+    """
 
     __tablename__ = "refresh_tokens"
 
-    __table_args__ = (
-        Index(
-            "ix_refresh_tokens_user_id_revoked_at",
-            "user_id",
-            "revoked_at",
-        ),
-        Index(
-            "ix_refresh_tokens_family_id",
-            "token_family_id",
-        ),
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
+    family_id: Mapped[uuid.UUID] = mapped_column(index=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by_token_id: Mapped[Optional[uuid.UUID]] = mapped_column(nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
-    id: Mapped[int] = mapped_column(
-        Integer,
-        primary_key=True,
-        autoincrement=True,
-    )
+    user: Mapped["User"] = relationship("User", back_populates="refresh_tokens")  # noqa: F821
 
-    user_id: Mapped[int] = mapped_column(
-        Integer,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
+    __table_args__ = (UniqueConstraint("family_id", "token_hash", name="uq_family_token"),)
 
-    jti: Mapped[str] = mapped_column(
-        String,
-        nullable=False,
-        unique=True,
-    )
+    @property
+    def is_expired(self) -> bool:
+        """Return True when the token lifetime has ended."""
+        return self.expires_at is not None and self.expires_at <= datetime.now(self.expires_at.tzinfo or None)
 
-    token_family_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True),
-        nullable=False,
-    )
+    @property
+    def is_revoked(self) -> bool:
+        """Return True when the token has been revoked."""
+        return self.revoked_at is not None
 
-    expires_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-    )
+    @property
+    def is_used(self) -> bool:
+        """Return True when the token was already rotated (reuse indicator)."""
+        return self.used_at is not None
 
-    revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
-
-    replaced_by_jti: Mapped[str | None] = mapped_column(
-        String,
-        nullable=True,
-    )
-
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-    )
+    @property
+    def is_active(self) -> bool:
+        """Return True when the token may currently be exchanged."""
+        return not self.is_revoked and not self.is_used and not self.is_expired

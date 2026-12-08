@@ -1,2 +1,1 @@
-
-"""API layer for Trip Pilot AI."""
+"""API v1 endpoints package."""

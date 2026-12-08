@@ -1,2 +1,1 @@
-
-"""Business-logic services for Trip Pilot AI."""
+"""Authentication and account management services."""

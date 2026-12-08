@@ -1,0 +1,230 @@
+{
+  "evaluation_name": "Trip Pilot AI Evidence Policy Synthetic Checks",
+  "evaluation_timestamp": "2026-01-15T12:00:00+00:00",
+  "evaluation_type": "handcrafted_synthetic_policy_checks",
+  "metrics": {
+    "scenario_count": 8,
+    "correct_count": 8,
+    "incorrect_count": 0,
+    "decision_accuracy": 1.0,
+    "expected_action_counts": {
+      "repair": 2,
+      "retain": 1,
+      "warn": 1,
+      "verify": 3,
+      "reject_invalid_input": 1
+    },
+    "predicted_action_counts": {
+      "repair": 2,
+      "retain": 1,
+      "warn": 1,
+      "verify": 3,
+      "reject_invalid_input": 1
+    },
+    "confusion_matrix": {
+      "retain": {
+        "retain": 1,
+        "verify": 0,
+        "warn": 0,
+        "repair": 0
+      },
+      "verify": {
+        "retain": 0,
+        "verify": 3,
+        "warn": 0,
+        "repair": 0
+      },
+      "warn": {
+        "retain": 0,
+        "verify": 0,
+        "warn": 1,
+        "repair": 0
+      },
+      "repair": {
+        "retain": 0,
+        "verify": 0,
+        "warn": 0,
+        "repair": 2
+      }
+    }
+  },
+  "results": [
+    {
+      "scenario": "strong_recent_evidence",
+      "description": "Recent report with high confidence and reliability.",
+      "expected_action": "repair",
+      "predicted_action": "repair",
+      "correct": true,
+      "reason": "Evidence score 0.79 meets the repair threshold (0.75).",
+      "evidence_components": {
+        "reported_confidence": 0.95,
+        "source_reliability": 0.95,
+        "recency_score": 0.8409,
+        "freshness_score": 0.8409,
+        "corroboration_score": 0.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.7932,
+        "age_hours": 1.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 0,
+        "raw_corroborating_count": 0,
+        "conflict_count": 0
+      },
+      "error": null
+    },
+    {
+      "scenario": "corroborated_evidence",
+      "description": "Moderately strong report with independent-looking corroboration.",
+      "expected_action": "repair",
+      "predicted_action": "repair",
+      "correct": true,
+      "reason": "Evidence score 0.84 meets the repair threshold (0.75).",
+      "evidence_components": {
+        "reported_confidence": 0.7,
+        "source_reliability": 0.8,
+        "recency_score": 0.8409,
+        "freshness_score": 0.8409,
+        "corroboration_score": 1.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.8432,
+        "age_hours": 1.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 2,
+        "raw_corroborating_count": 2,
+        "conflict_count": 0
+      },
+      "error": null
+    },
+    {
+      "scenario": "weak_evidence",
+      "description": "Low-confidence report with low source reliability.",
+      "expected_action": "retain",
+      "predicted_action": "retain",
+      "correct": true,
+      "reason": "Evidence score 0.37 is weak (< 0.45). Retain current plan.",
+      "evidence_components": {
+        "reported_confidence": 0.1,
+        "source_reliability": 0.1,
+        "recency_score": 0.8409,
+        "freshness_score": 0.8409,
+        "corroboration_score": 0.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.3682,
+        "age_hours": 1.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 0,
+        "raw_corroborating_count": 0,
+        "conflict_count": 0
+      },
+      "error": null
+    },
+    {
+      "scenario": "conflicting_evidence",
+      "description": "A report has at least one explicitly conflicting claim.",
+      "expected_action": "warn",
+      "predicted_action": "warn",
+      "correct": true,
+      "reason": "Conflicting claims exist between reports. Do not automatically repair until verified.",
+      "evidence_components": {
+        "reported_confidence": 0.95,
+        "source_reliability": 0.95,
+        "recency_score": 0.8409,
+        "freshness_score": 0.8409,
+        "corroboration_score": 0.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.7932,
+        "age_hours": 1.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 0,
+        "raw_corroborating_count": 0,
+        "conflict_count": 1
+      },
+      "error": null
+    },
+    {
+      "scenario": "expired_evidence",
+      "description": "Evidence validity window ended before evaluation time.",
+      "expected_action": "verify",
+      "predicted_action": "verify",
+      "correct": true,
+      "reason": "The evidence validity window has expired. Retrieve current information before repairing.",
+      "evidence_components": {
+        "reported_confidence": 0.99,
+        "source_reliability": 0.99,
+        "recency_score": 0.8409,
+        "freshness_score": 0.8409,
+        "corroboration_score": 0.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.8132,
+        "age_hours": 1.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 0,
+        "raw_corroborating_count": 0,
+        "conflict_count": 0
+      },
+      "error": null
+    },
+    {
+      "scenario": "uncertain_evidence",
+      "description": "Evidence score falls into the verification range.",
+      "expected_action": "verify",
+      "predicted_action": "verify",
+      "correct": true,
+      "reason": "Evidence score 0.56 is uncertain [0.45, 0.75). Additional verification recommended.",
+      "evidence_components": {
+        "reported_confidence": 0.45,
+        "source_reliability": 0.5,
+        "recency_score": 0.8409,
+        "freshness_score": 0.8409,
+        "corroboration_score": 0.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.5557,
+        "age_hours": 1.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 0,
+        "raw_corroborating_count": 0,
+        "conflict_count": 0
+      },
+      "error": null
+    },
+    {
+      "scenario": "future_dated_evidence",
+      "description": "Observation timestamp is later than evaluation time.",
+      "expected_action": "verify",
+      "predicted_action": "verify",
+      "correct": true,
+      "reason": "The report timestamp is in the future. Requires timestamp verification.",
+      "evidence_components": {
+        "reported_confidence": 0.95,
+        "source_reliability": 0.95,
+        "recency_score": 1.0,
+        "freshness_score": 1.0,
+        "corroboration_score": 0.0,
+        "location_relevance": 1.0,
+        "evidence_score": 0.825,
+        "age_hours": 0.0,
+        "half_life_hours": 4.0,
+        "corroborating_source_count": 0,
+        "raw_corroborating_count": 0,
+        "conflict_count": 0
+      },
+      "error": null
+    },
+    {
+      "scenario": "invalid_observation_timestamp",
+      "description": "Observation timestamp cannot be parsed.",
+      "expected_action": "reject_invalid_input",
+      "predicted_action": "reject_invalid_input",
+      "correct": true,
+      "reason": "Invalid timestamp rejected by input validation.",
+      "evidence_components": {},
+      "error": "observed_at must be a valid ISO-8601 timestamp."
+    }
+  ],
+  "limitations": [
+    "The scenarios are handcrafted and are not representative of a measured real-world distribution.",
+    "Decision accuracy on this small test set is not evidence of real-world disruption-detection performance.",
+    "Evidence scores are heuristic values, not calibrated probabilities.",
+    "Corroboration independence is not established merely by using different source names."
+  ]
+}

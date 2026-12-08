@@ -1,0 +1,6 @@
+{
+  "name": "TripPilot AI",
+  "description": "Modern travel planning workspace for verified itineraries, live disruption adaptation, place discovery, and budget intelligence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

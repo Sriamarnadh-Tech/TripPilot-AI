@@ -1,2 +1,1 @@
-
-"""Trip Pilot AI application package."""
+"""Trip Pilot AI backend application package."""

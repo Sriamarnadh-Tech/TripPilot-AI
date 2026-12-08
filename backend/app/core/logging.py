@@ -1,118 +1,144 @@
+"""Structured logging configuration with rotating file handler and correlation IDs.
 
-"""
-Centralized logging configuration for Trip Pilot AI.
-
-Provides rotating file logging only. Application logs are never written
-to the terminal. All operational logging settings must be supplied by the
-application configuration rather than assumed within this module.
+Supports plain-text and JSON (structured) output, a rotating log file,
+request correlation IDs via ``contextvars``, and level control via configuration.
+Modules use the standard ``logging.getLogger(__name__)`` pattern.
 """
 
+from __future__ import annotations
+
+import json
 import logging
+import sys
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from typing import Optional
+
+from app.core.config import Settings
+
+_CONFIGURED = False
+
+correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="-")
+
+_RESERVED_LOG_KEYS = frozenset(
+    {
+        "name", "msg", "args", "levelname", "levelno", "pathname", "filename",
+        "module", "exc_info", "exc_text", "stack_info", "lineno", "funcName",
+        "created", "msecs", "relativeCreated", "thread", "threadName",
+        "processName", "process", "taskName", "message", "asctime",
+    }
+)
 
 
-def configure_logging(
-    log_level: str,
-    log_file_path: Path,
-    max_bytes: int,
-    backup_count: int,
-) -> None:
-    """
-    Configure application-wide rotating file logging.
+def get_correlation_id() -> str:
+    """Return the active request correlation ID (or '-' outside a request)."""
+    return correlation_id_var.get()
 
-    Args:
-        log_level: Logging severity level.
-        log_file_path: Destination path for the log file.
-        max_bytes: Maximum size of an individual log file in bytes.
-        backup_count: Number of rotated backup files to retain.
 
-    Raises:
-        ValueError: If the logging configuration is invalid.
-        OSError: If the log directory or file cannot be created.
-    """
+def set_correlation_id(cid: str) -> object:
+    """Bind a correlation ID to the current async/thread context."""
+    return correlation_id_var.set(cid)
 
-    normalized_level = log_level.strip().upper()
 
-    resolved_level = getattr(logging, normalized_level, None)
+class CorrelationIdFilter(logging.Filter):
+    """Inject the active ``correlation_id`` onto every log record."""
 
-    if not isinstance(resolved_level, int):
-        raise ValueError(
-            f"Invalid logging level: {log_level}"
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not hasattr(record, "correlation_id"):
+            record.correlation_id = correlation_id_var.get()
+        return True
+
+
+class JsonFormatter(logging.Formatter):
+    """Format log records as single-line JSON objects."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Render a record as a JSON string."""
+        payload: dict[str, object] = {
+            "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "level": record.levelname,
+            "logger": record.name,
+            "correlation_id": getattr(record, "correlation_id", "-"),
+            "message": record.getMessage(),
+        }
+        for key, value in record.__dict__.items():
+            if key not in _RESERVED_LOG_KEYS and not key.startswith("_"):
+                payload[key] = value
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        try:
+            return json.dumps(payload, default=str)
+        except (TypeError, ValueError):
+            return json.dumps({"message": record.getMessage(), "level": record.levelname})
+
+
+def configure_logging(settings: Settings) -> None:
+    """Configure root logging according to settings (idempotent)."""
+    global _CONFIGURED
+    if _CONFIGURED:
+        return
+
+    level = getattr(logging, settings.log_level.upper(), logging.INFO)
+    root = logging.getLogger()
+    root.setLevel(level)
+    root.handlers.clear()
+
+    cid_filter = CorrelationIdFilter()
+
+    formatter: logging.Formatter
+    if settings.log_format == "json":
+        formatter = JsonFormatter()
+    else:
+        formatter = logging.Formatter(
+            fmt="%(asctime)s | %(levelname)-8s | %(correlation_id)s | %(name)s | %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
         )
 
-    if max_bytes <= 0:
-        raise ValueError("max_bytes must be greater than zero.")
+    stream_handler = logging.StreamHandler(sys.stdout)
+    stream_handler.setFormatter(formatter)
+    stream_handler.addFilter(cid_filter)
+    root.addHandler(stream_handler)
 
-    if backup_count < 0:
-        raise ValueError("backup_count cannot be negative.")
+    log_path = settings.resolve_log_file()
+    if log_path is not None:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = RotatingFileHandler(
+                str(log_path),
+                maxBytes=settings.log_max_bytes,
+                backupCount=settings.log_backup_count,
+                encoding="utf-8",
+            )
+            file_handler.setFormatter(formatter)
+            file_handler.addFilter(cid_filter)
+            root.addHandler(file_handler)
+        except OSError as exc:
+            # A misconfigured log file path must not stop the application;
+            # stdout logging remains active and the problem is reported.
+            root.warning("Could not open log file %s: %s", log_path, exc)
 
-    if not log_file_path:
-        raise ValueError("A log file path must be provided.")
+    # Align third-party loggers with the configured level.
+    for noisy in ("uvicorn.access", "httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
 
-    log_file_path = log_file_path.expanduser()
-
-    log_file_path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    formatter = logging.Formatter(
-        fmt=(
-            "%(asctime)s | %(levelname)s | "
-            "%(name)s | %(filename)s:%(lineno)d | %(message)s"
-        ),
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-
-    file_handler = RotatingFileHandler(
-        filename=log_file_path,
-        maxBytes=max_bytes,
-        backupCount=backup_count,
-        encoding="utf-8",
-    )
-    file_handler.setLevel(resolved_level)
-    file_handler.setFormatter(formatter)
-
-    root_logger = logging.getLogger()
-    root_logger.setLevel(resolved_level)
-
-    for handler in root_logger.handlers[:]:
-        root_logger.removeHandler(handler)
-        handler.close()
-
-    root_logger.addHandler(file_handler)
-
-    # Route uvicorn's own loggers (startup messages, access logs, errors)
-    # through the root logger so everything lands in the log file and
-    # nothing is written to the terminal.
-    for uvicorn_logger_name in (
-        "uvicorn",
-        "uvicorn.error",
-        "uvicorn.access",
-    ):
-        uvicorn_logger = logging.getLogger(uvicorn_logger_name)
-        uvicorn_logger.handlers.clear()
-        uvicorn_logger.propagate = True
+    _CONFIGURED = True
 
 
 def get_logger(name: str) -> logging.Logger:
-    """
-    Return a named logger for the requesting application module.
+    """Return a named logger (thin wrapper for readability)."""
+    return logging.getLogger(name)
 
-    Args:
-        name: Name of the module requesting the logger.
 
-    Returns:
-        logging.Logger: Logger associated with the supplied name.
+def bind_extra(logger: logging.Logger, level: int, message: str, **extra: object) -> None:
+    """Log a message with structured key/value extras attached."""
+    logger.log(level, message, extra={k: v for k, v in extra.items()})
 
-    Raises:
-        ValueError: If the logger name is empty.
-    """
 
-    normalized_name = name.strip()
+def _reset_logging_for_tests() -> None:
+    """Reset module state so tests can reconfigure logging cleanly."""
+    global _CONFIGURED
+    _CONFIGURED = False
 
-    if not normalized_name:
-        raise ValueError("Logger name cannot be empty.")
 
-    return logging.getLogger(normalized_name)
+_ = Optional  # keep typing import referenced for extensions

@@ -1,15 +1,43 @@
+"""Declarative base with a portable constraint naming convention.
 
-"""
-SQLAlchemy declarative base for Trip Pilot AI.
-
-All ORM models inherit from Base so SQLAlchemy can register their
-table definitions in a shared metadata collection.
+All ORM models import ``Base`` from here. The naming convention keeps
+Alembic migrations deterministic across PostgreSQL and SQLite.
 """
 
-from sqlalchemy.orm import DeclarativeBase
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+def utcnow() -> datetime:
+    """Return the current UTC time (timezone-aware)."""
+    return datetime.now(timezone.utc)
 
 
 class Base(DeclarativeBase):
-    """Provide the shared declarative base for all ORM models."""
+    """Base class for all ORM models."""
 
-    pass
+    metadata = metadata
+
+
+class TimestampMixin:
+    """Adds created_at / updated_at columns managed in Python."""
+
+    created_at: Mapped[datetime] = mapped_column(
+        default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        default=utcnow, onupdate=utcnow, nullable=False
+    )

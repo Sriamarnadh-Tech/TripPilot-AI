@@ -1,138 +1,70 @@
+"""FastAPI dependency-injection helpers: DB session, current user, ownership."""
 
-"""
-Shared FastAPI dependencies for Trip Pilot AI.
+from __future__ import annotations
 
-Provides reusable dependencies for database sessions, application
-settings, password hashing, logging, and authenticated-user retrieval.
-"""
+from typing import Annotated
 
-import logging
-from collections.abc import Generator
-
-from argon2 import PasswordHasher, Type
-from fastapi import Depends, HTTPException, status
+import jwt
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings
-from app.core.security import decode_jwt_token
+from app.core.config import get_settings
+from app.core.exceptions import AuthorizationError, ForbiddenError, NotFoundError
+from app.core.security import decode_access_token
+from app.core.uuid_utils import parse_uuid
 from app.db.database import get_db
+from app.models.trip import Trip
 from app.models.user import User
 
+_bearer_scheme = HTTPBearer(auto_error=False)
 
-bearer_scheme = HTTPBearer(auto_error=False)
-
-
-def get_database_session() -> Generator[Session, None, None]:
-    """
-    Provide a database session to a FastAPI request.
-
-    Yields:
-        Session: Active SQLAlchemy database session.
-    """
-
-    yield from get_db()
-
-
-def get_application_settings() -> Settings:
-    """
-    Provide validated application settings.
-
-    Returns:
-        Settings: Application configuration.
-    """
-
-    return get_settings()
-
-
-def get_password_hasher(
-    settings: Settings = Depends(get_application_settings),
-) -> PasswordHasher:
-    """
-    Construct an explicitly configured Argon2id password hasher.
-
-    All hashing parameters are obtained from validated application
-    settings rather than relying on implicit library defaults.
-
-    Args:
-        settings: Validated application settings.
-
-    Returns:
-        PasswordHasher: Configured Argon2id password hasher.
-    """
-
-    return PasswordHasher(
-        time_cost=settings.argon2_time_cost,
-        memory_cost=settings.argon2_memory_cost_kib,
-        parallelism=settings.argon2_parallelism,
-        hash_len=settings.argon2_hash_length,
-        salt_len=settings.argon2_salt_length,
-        type=Type.ID,
-    )
-
-
-def get_application_logger() -> logging.Logger:
-    """
-    Provide the application logger.
-
-    Returns:
-        logging.Logger: Application logger.
-    """
-
-    return logging.getLogger("trip_pilot_ai")
+SessionDep = Annotated[Session, Depends(get_db)]
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(
-        bearer_scheme
-    ),
-    db: Session = Depends(get_database_session),
-    settings: Settings = Depends(get_application_settings),
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    session: SessionDep,
 ) -> User:
-    """
-    Validate an access token and retrieve the authenticated user.
+    """Resolve the authenticated user from a Bearer JWT access token."""
+    if credentials is None or not credentials.credentials:
+        raise AuthorizationError("Authentication required. Provide a Bearer token.")
+    settings = get_settings()
+    try:
+        payload = decode_access_token(credentials.credentials, settings)
+    except jwt.ExpiredSignatureError as exc:
+        raise AuthorizationError("Access token has expired.") from exc
+    except jwt.InvalidTokenError as exc:
+        raise AuthorizationError("Invalid access token.") from exc
 
-    Args:
-        credentials: HTTP Bearer credentials supplied by the client.
-        db: Active database session.
-        settings: Validated application settings.
+    user_id = payload.get("sub")
+    if not user_id:
+        raise AuthorizationError("Invalid access token payload.")
 
-    Returns:
-        User: Authenticated active user.
+    user_uuid = parse_uuid(user_id)
+    if user_uuid is None:
+        raise AuthorizationError("Invalid access token payload.")
+
+    user = session.get(User, user_uuid)
+    if user is None or not user.is_active:
+        raise AuthorizationError("Account is not available.")
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def get_owned_trip(trip_id: str, session: Session, user: User) -> Trip:
+    """Load a trip enforcing user ownership.
 
     Raises:
-        HTTPException: If credentials are missing, invalid, expired,
-            or associated with an unavailable account.
+        NotFoundError: the trip does not exist or belongs to another user
+            (404 on both, to avoid resource enumeration).
     """
+    trip = session.get(Trip, trip_id)
+    if trip is None or trip.user_id != user.id:
+        raise NotFoundError("Trip not found.")
+    return trip
 
-    authentication_error = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid or expired authentication credentials.",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
 
-    if credentials is None:
-        raise authentication_error
-
-    try:
-        claims = decode_jwt_token(
-            token=credentials.credentials,
-            secret_key=settings.jwt_secret_key.get_secret_value(),
-            algorithm=settings.jwt_algorithm,
-            expected_token_type="access",
-        )
-
-        user_id = int(claims["sub"])
-
-        if user_id <= 0:
-            raise ValueError("Invalid user identifier.")
-
-    except (ValueError, TypeError, KeyError):
-        raise authentication_error from None
-
-    user = db.get(User, user_id)
-
-    if user is None or not user.is_active:
-        raise authentication_error
-
-    return user
+TripOwnershipChecker = get_owned_trip

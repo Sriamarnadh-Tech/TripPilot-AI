@@ -1,797 +1,265 @@
+"""Authentication endpoints: register, login, refresh, logout, OAuth, activation."""
 
-"""
-Authentication API endpoints for Trip Pilot AI.
-
-Provides endpoints for registration, login, refresh-token rotation,
-logout, authenticated profile retrieval, profile updates, password
-changes, password resets, session management, and account deletion.
-"""
+from __future__ import annotations
 
 import logging
+import secrets
 
-from argon2 import PasswordHasher
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Request, Response, status
 
-from app.core.config import Settings
-from app.core.dependencies import (
-    get_application_logger,
-    get_application_settings,
-    get_current_user,
-    get_database_session,
-    get_password_hasher,
-)
-from app.models.user import User
+from app.core.config import get_settings
+from app.core.dependencies import CurrentUser, SessionDep
+from app.core.exceptions import AuthorizationError, ValidationError
 from app.schemas.auth import (
+    ActivationRequest,
     ChangePasswordRequest,
     DeleteAccountRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
+    GoogleAuthorizeResponse,
+    GoogleCallbackResponse,
+    LoginRequest,
     LogoutRequest,
     MessageResponse,
-    RefreshTokenRequest,
+    RefreshRequest,
+    RegisterRequest,
+    RegisterResponse,
     ResetPasswordRequest,
     RevokeSessionRequest,
     SessionResponse,
     SessionsResponse,
     TokenResponse,
-    UserLoginRequest,
-    UserProfileUpdateRequest,
-    UserRegisterRequest,
-    UserResponse,
+    UpdateProfileRequest,
 )
-from app.services.auth import (
-    AccountNotFoundError,
-    AccountServiceError,
-    AuthenticationError,
-    InactiveAccountError,
-    InvalidCredentialsError,
-    InvalidCurrentPasswordError,
-    InvalidRefreshTokenError,
-    InvalidResetTokenError,
-    RefreshTokenReuseError,
-    RegistrationError,
-    TokenServiceError,
-    UserAlreadyExistsError,
-    authenticate_user,
-    change_user_password,
-    create_token_pair,
-    delete_user_account,
-    get_user_profile,
-    list_active_refresh_tokens,
-    register_user,
-    request_password_reset,
-    reset_user_password,
-    revoke_all_refresh_tokens,
-    revoke_refresh_token,
-    revoke_refresh_token_by_id,
-    rotate_refresh_token,
-    update_user_profile,
-)
-
-
-router = APIRouter(
-    prefix="/auth",
-    tags=["Authentication"],
-)
-
-
-@router.post(
-    "/register",
-    response_model=UserResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Register a new user",
-)
-def register(
-    registration_data: UserRegisterRequest,
-    db: Session = Depends(get_database_session),
-    password_hasher: PasswordHasher = Depends(get_password_hasher),
-    settings: Settings = Depends(get_application_settings),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> User:
-    """
-    Register a new user account.
-
-    Args:
-        registration_data: Validated registration details.
-        db: Active database session.
-        password_hasher: Configured Argon2id password hasher.
-        settings: Application configuration.
-        logger: Application logger.
-
-    Returns:
-        User: Newly registered user.
-
-    Raises:
-        HTTPException: If registration fails or the email is already used.
-    """
-
-    try:
-        return register_user(
-            db=db,
-            registration_data=registration_data,
-            password_hasher=password_hasher,
-            is_active=settings.registration_default_active,
-            logger=logger,
-        )
-
-    except UserAlreadyExistsError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=str(exc),
-        ) from exc
-
-    except (RegistrationError, TokenServiceError) as exc:
-        logger.exception("User registration failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Registration could not be completed.",
-        ) from exc
-
-
-@router.post(
-    "/login",
-    response_model=TokenResponse,
-    summary="Authenticate a user",
-)
-def login(
-    login_data: UserLoginRequest,
-    db: Session = Depends(get_database_session),
-    password_hasher: PasswordHasher = Depends(get_password_hasher),
-    settings: Settings = Depends(get_application_settings),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> TokenResponse:
-    """
-    Authenticate a user and issue an access/refresh token pair.
-
-    Args:
-        login_data: Submitted login credentials.
-        db: Active database session.
-        password_hasher: Configured Argon2id password hasher.
-        settings: Application configuration.
-        logger: Application logger.
-
-    Returns:
-        TokenResponse: Authentication tokens.
-
-    Raises:
-        HTTPException: If credentials are invalid or authentication fails.
-    """
-
-    try:
-        user = authenticate_user(
-            db=db,
-            login_data=login_data,
-            password_hasher=password_hasher,
-            logger=logger,
-        )
-
-        return create_token_pair(
-            db=db,
-            user=user,
-            settings=settings,
-            logger=logger,
-        )
-
-    except InvalidCredentialsError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email address or password.",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
-
-    except InactiveAccountError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This account is currently inactive.",
-        ) from exc
-
-    except (AuthenticationError, TokenServiceError) as exc:
-        logger.exception("User login failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Authentication could not be completed.",
-        ) from exc
-
-
-@router.post(
-    "/refresh",
-    response_model=TokenResponse,
-    summary="Rotate refresh token",
-)
-def refresh(
-    refresh_data: RefreshTokenRequest,
-    db: Session = Depends(get_database_session),
-    settings: Settings = Depends(get_application_settings),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> TokenResponse:
-    """
-    Validate a refresh token and issue a replacement token pair.
-
-    Args:
-        refresh_data: Submitted refresh token.
-        db: Active database session.
-        settings: Application configuration.
-        logger: Application logger.
-
-    Returns:
-        TokenResponse: Replacement authentication tokens.
-
-    Raises:
-        HTTPException: If the refresh token is invalid or reused.
-    """
-
-    try:
-        return rotate_refresh_token(
-            db=db,
-            presented_refresh_token=(
-                refresh_data.refresh_token.get_secret_value()
-            ),
-            settings=settings,
-            logger=logger,
-        )
-
-    except RefreshTokenReuseError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh token reuse detected. Please log in again.",
-        ) from exc
-
-    except InvalidRefreshTokenError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
-        ) from exc
-
-    except TokenServiceError as exc:
-        logger.exception("Refresh-token rotation failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Token refresh could not be completed.",
-        ) from exc
-
-
-@router.post(
-    "/logout",
-    response_model=MessageResponse,
-    summary="Revoke refresh token",
-)
-def logout(
-    logout_data: LogoutRequest,
-    db: Session = Depends(get_database_session),
-    settings: Settings = Depends(get_application_settings),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> MessageResponse:
-    """
-    Revoke the submitted refresh token.
-
-    Args:
-        logout_data: Submitted refresh token.
-        db: Active database session.
-        settings: Application configuration.
-        logger: Application logger.
-
-    Returns:
-        MessageResponse: Logout confirmation.
-
-    Raises:
-        HTTPException: If token revocation fails.
-    """
-
-    try:
-        revoke_refresh_token(
-            db=db,
-            presented_refresh_token=(
-                logout_data.refresh_token.get_secret_value()
-            ),
-            settings=settings,
-            logger=logger,
-        )
-
-        return MessageResponse(
-            message="Logout completed successfully."
-        )
-
-    except InvalidRefreshTokenError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
-        ) from exc
-
-    except TokenServiceError as exc:
-        logger.exception("Logout failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Logout could not be completed.",
-        ) from exc
-
-
-@router.get(
-    "/me",
-    response_model=UserResponse,
-    summary="Get authenticated user profile",
-)
-def get_my_profile(
-    current_user: User = Depends(get_current_user),
-) -> User:
-    """
-    Return the profile of the currently authenticated user.
-
-    Args:
-        current_user: Authenticated user resolved from the access token.
-
-    Returns:
-        User: Authenticated user's profile.
-    """
-
-    return current_user
-
-
-@router.patch(
-    "/me",
-    response_model=UserResponse,
-    summary="Update authenticated user profile",
-)
-def update_my_profile(
-    update_data: UserProfileUpdateRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_database_session),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> User:
-    """
-    Update the profile of the currently authenticated user.
-
-    Args:
-        update_data: Requested profile changes.
-        current_user: Authenticated user.
-        db: Active database session.
-        logger: Application logger.
-
-    Returns:
-        User: Updated user profile.
-
-    Raises:
-        HTTPException: If the update request or database operation fails.
-    """
-
-    try:
-        return update_user_profile(
-            db=db,
-            user_id=current_user.id,
-            update_data=update_data,
-            logger=logger,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
-
-    except AccountNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-
-    except AccountServiceError as exc:
-        logger.exception("Profile update failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Profile could not be updated.",
-        ) from exc
-
-
-@router.post(
-    "/change-password",
-    response_model=MessageResponse,
-    summary="Change account password",
-)
-def change_password(
-    password_data: ChangePasswordRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_database_session),
-    password_hasher: PasswordHasher = Depends(get_password_hasher),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> MessageResponse:
-    """
-    Change the password of the authenticated user.
-
-    Args:
-        password_data: Current and replacement passwords.
-        current_user: Authenticated user.
-        db: Active database session.
-        password_hasher: Configured Argon2id password hasher.
-        logger: Application logger.
-
-    Returns:
-        MessageResponse: Password-change confirmation.
-
-    Raises:
-        HTTPException: If password verification or update fails.
-    """
-
-    try:
-        change_user_password(
-            db=db,
-            user_id=current_user.id,
-            current_password=(
-                password_data.current_password.get_secret_value()
-            ),
-            new_password=(
-                password_data.new_password.get_secret_value()
-            ),
-            password_hasher=password_hasher,
-            logger=logger,
-        )
-
-        return MessageResponse(
-            message="Password changed successfully."
-        )
-
-    except InvalidCurrentPasswordError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The current password is incorrect.",
-        ) from exc
-
-    except AccountNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
-
-    except AccountServiceError as exc:
-        logger.exception("Password change failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Password could not be changed.",
-        ) from exc
-
-
-@router.post(
-    "/forgot-password",
-    response_model=ForgotPasswordResponse,
-    summary="Request a password-reset token",
-)
-def forgot_password(
-    forgot_data: ForgotPasswordRequest,
-    db: Session = Depends(get_database_session),
-    settings: Settings = Depends(get_application_settings),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> ForgotPasswordResponse:
-    """
-    Issue a one-time password-reset token for the submitted email.
-
-    The response is identical whether or not the email is registered,
-    so account existence cannot be inferred. Because no email service
-    is available yet, the reset token is returned directly in
-    non-production environments only.
-
-    Args:
-        forgot_data: Submitted email address.
-        db: Active database session.
-        settings: Application configuration.
-        logger: Application logger.
-
-    Returns:
-        ForgotPasswordResponse: Uniform status message and, in
-            non-production environments, the reset token when the
-            account exists.
-
-    Raises:
-        HTTPException: If the reset request cannot be processed.
-    """
-
-    try:
-        reset_token = request_password_reset(
-            db=db,
-            email=forgot_data.email,
-            settings=settings,
-            logger=logger,
-        )
-
-    except AccountServiceError as exc:
-        logger.exception("Password-reset request failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Password reset could not be requested.",
-        ) from exc
-
-    if reset_token is None or settings.app_env == "production":
-        return ForgotPasswordResponse(
-            message=(
-                "If the account exists, password-reset instructions "
-                "have been issued."
-            )
-        )
-
-    return ForgotPasswordResponse(
-        message=(
-            "If the account exists, password-reset instructions "
-            "have been issued."
+from app.schemas.user import UserOut
+from app.services.auth import account_service, token_service
+from app.services.auth.google_oauth import build_authorization_url, exchange_code_for_id_token
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _client_meta(request: Request) -> dict[str, str | None]:
+    """Extract user-agent and client IP from the request."""
+    return {
+        "user_agent": request.headers.get("user-agent"),
+        "ip_address": request.client.host if request.client else None,
+    }
+
+
+@router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, session: SessionDep, request: Request) -> RegisterResponse:
+    """Create a new account and issue a token pair."""
+    cfg = get_settings()
+    user, activation_token = account_service.register_user(
+        session,
+        email=payload.email,
+        password=payload.password,
+        full_name=payload.full_name,
+    )
+
+    response = RegisterResponse(
+        user=UserOut(
+            id=str(user.id),
+            email=user.email,
+            full_name=user.full_name,
+            is_active=user.is_active,
+            activation_status=user.activation_status,
+            is_google_account=user.is_google_account,
+            created_at=user.created_at,
         ),
-        reset_token=reset_token,
+        activation_required=activation_token is not None,
+        activation_token=activation_token if cfg.environment != "production" else None,
+        message=(
+            "Account created. Activation required before sign-in; the activation "
+            "token must be delivered through a secure out-of-band channel."
+            if activation_token is not None
+            else "Account created and signed in."
+        ),
+    )
+
+    if activation_token is None:
+        access, refresh, expires_at = token_service.issue_token_pair(
+            session, user, **_client_meta(request)
+        )
+        response.token = TokenResponse(
+            access_token=access,
+            refresh_token=refresh,
+            expires_at=expires_at,
+        )
+    return response
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(payload: LoginRequest, session: SessionDep, request: Request) -> TokenResponse:
+    """Authenticate with e-mail and password."""
+    user = account_service.authenticate_user(session, email=payload.email, password=payload.password)
+    access, refresh, expires_at = token_service.issue_token_pair(session, user, **_client_meta(request))
+    return TokenResponse(access_token=access, refresh_token=refresh, expires_at=expires_at)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh(payload: RefreshRequest, session: SessionDep, request: Request) -> TokenResponse:
+    """Rotate a refresh token into a fresh token pair.
+
+    Reuse of an already-rotated token revokes the whole rotation family.
+    """
+    meta = _client_meta(request)
+    user, access, new_refresh, expires_at = token_service.rotate_refresh_token(
+        session, payload.refresh_token, **meta
+    )
+    return TokenResponse(access_token=access, refresh_token=new_refresh, expires_at=expires_at)
+
+
+@router.post("/logout")
+def logout(payload: LogoutRequest, session: SessionDep) -> dict[str, object]:
+    """Revoke the presented refresh token."""
+    revoked = token_service.revoke_refresh_token(session, payload.refresh_token)
+    return {"success": True, "revoked": revoked}
+
+
+@router.post("/logout-all")
+def logout_all(session: SessionDep, user: CurrentUser) -> dict[str, object]:
+    """Revoke every active session of the authenticated user."""
+    count = token_service.revoke_all_sessions(session, user.id)
+    return {"success": True, "revoked_sessions": count}
+
+
+@router.post("/activate", response_model=UserOut)
+def activate(payload: ActivationRequest, session: SessionDep) -> UserOut:
+    """Activate a pending account with its activation token."""
+    user = account_service.activate_account(session, token=payload.token)
+    return UserOut(
+        id=str(user.id),
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        activation_status=user.activation_status,
+        is_google_account=user.is_google_account,
+        created_at=user.created_at,
     )
 
 
-@router.post(
-    "/reset-password",
-    response_model=MessageResponse,
-    summary="Reset the password using a reset token",
-)
-def reset_password(
-    reset_data: ResetPasswordRequest,
-    db: Session = Depends(get_database_session),
-    password_hasher: PasswordHasher = Depends(get_password_hasher),
-    settings: Settings = Depends(get_application_settings),
-    logger: logging.Logger = Depends(get_application_logger),
+@router.get("/google/authorize", response_model=GoogleAuthorizeResponse)
+def google_authorize() -> GoogleAuthorizeResponse:
+    """Return the Google OAuth consent redirect URL (requires configuration)."""
+    state = secrets.token_urlsafe(24)
+    url = build_authorization_url(state)
+    return GoogleAuthorizeResponse(authorization_url=url)
+
+
+@router.get("/google/callback", response_model=GoogleCallbackResponse)
+def google_callback(code: str, session: SessionDep, request: Request) -> GoogleCallbackResponse:
+    """Handle the Google OAuth redirect and issue a token pair."""
+    claims = exchange_code_for_id_token(code)
+    email = claims.get("email")
+    subject = claims.get("sub")
+    if not email or not subject:
+        raise AuthorizationError("Google account did not provide required claims.")
+    user, created = account_service.upsert_google_user(
+        session, subject=str(subject), email=str(email), full_name=claims.get("name")
+    )
+    meta = _client_meta(request)
+    access, refresh, expires_at = token_service.issue_token_pair(session, user, **meta)
+    return GoogleCallbackResponse(
+        token=TokenResponse(access_token=access, refresh_token=refresh, expires_at=expires_at),
+        is_new_user=created,
+    )
+
+
+def _user_out(user) -> UserOut:
+    """Map a User ORM object to UserOut."""
+    return UserOut(
+        id=str(user.id),
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        activation_status=user.activation_status,
+        is_google_account=user.is_google_account,
+        created_at=user.created_at,
+    )
+
+
+@router.get("/me", response_model=UserOut)
+def get_me(user: CurrentUser) -> UserOut:
+    """Return the authenticated user's profile."""
+    return _user_out(user)
+
+
+@router.patch("/me", response_model=UserOut)
+def patch_me(payload: UpdateProfileRequest, user: CurrentUser, session: SessionDep) -> UserOut:
+    """Update the authenticated user's profile."""
+    updated = account_service.update_profile(session, user, full_name=payload.full_name)
+    return _user_out(updated)
+
+
+@router.delete("/me", response_model=MessageResponse)
+def delete_me(payload: DeleteAccountRequest, user: CurrentUser, session: SessionDep) -> MessageResponse:
+    """Permanently delete the authenticated user's account."""
+    account_service.delete_account(
+        session, user, password=payload.password.get_secret_value()
+    )
+    return MessageResponse(message="Account deleted permanently.")
+
+
+@router.post("/change-password", response_model=MessageResponse)
+def change_password(
+    payload: ChangePasswordRequest, user: CurrentUser, session: SessionDep
 ) -> MessageResponse:
-    """
-    Replace an account password using a one-time reset token.
-
-    The token is consumed, the new password is stored, and every
-    active session of the account is revoked.
-
-    Args:
-        reset_data: Submitted reset token and replacement password.
-        db: Active database session.
-        password_hasher: Configured Argon2id password hasher.
-        settings: Application configuration.
-        logger: Application logger.
-
-    Returns:
-        MessageResponse: Password-reset confirmation.
-
-    Raises:
-        HTTPException: If the token is invalid or the reset fails.
-    """
-
-    try:
-        reset_user_password(
-            db=db,
-            presented_reset_token=(
-                reset_data.reset_token.get_secret_value()
-            ),
-            new_password=reset_data.new_password.get_secret_value(),
-            password_hasher=password_hasher,
-            settings=settings,
-            logger=logger,
-        )
-
-        return MessageResponse(
-            message="Password has been reset successfully."
-        )
-
-    except InvalidResetTokenError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
-
-    except AccountServiceError as exc:
-        logger.exception("Password reset failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Password could not be reset.",
-        ) from exc
+    """Change the account password and revoke all active refresh-token sessions."""
+    account_service.change_password(
+        session,
+        user,
+        current_password=payload.current_password.get_secret_value(),
+        new_password=payload.new_password.get_secret_value(),
+    )
+    return MessageResponse(message="Password changed successfully.")
 
 
-@router.post(
-    "/logout-all",
-    response_model=MessageResponse,
-    summary="Revoke all active sessions",
-)
-def logout_all(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_database_session),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> MessageResponse:
-    """
-    Revoke every active refresh-token session of the current user.
-
-    Args:
-        current_user: Authenticated user.
-        db: Active database session.
-        logger: Application logger.
-
-    Returns:
-        MessageResponse: Confirmation with the number of sessions
-            terminated.
-
-    Raises:
-        HTTPException: If session revocation fails.
-    """
-
-    try:
-        revoked_count = revoke_all_refresh_tokens(
-            db=db,
-            user_id=current_user.id,
-            logger=logger,
-        )
-
-    except TokenServiceError as exc:
-        logger.exception("Logout-all failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Sessions could not be revoked.",
-        ) from exc
-
-    return MessageResponse(
-        message=f"{revoked_count} session(s) terminated."
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+def forgot_password(payload: ForgotPasswordRequest, session: SessionDep) -> ForgotPasswordResponse:
+    """Issue a one-time password-reset token (returned only in non-production)."""
+    cfg = get_settings()
+    token = account_service.request_password_reset(session, email=payload.email)
+    return ForgotPasswordResponse(
+        message="If the account exists, password-reset instructions have been issued.",
+        reset_token=token if cfg.environment != "production" else None,
     )
 
 
-@router.get(
-    "/sessions",
-    response_model=SessionsResponse,
-    summary="List active sessions",
-)
-def list_sessions(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_database_session),
-) -> SessionsResponse:
-    """
-    List every active refresh-token session of the current user.
-
-    Args:
-        current_user: Authenticated user.
-        db: Active database session.
-
-    Returns:
-        SessionsResponse: Active sessions, newest first.
-    """
-
-    active_tokens = list_active_refresh_tokens(
-        db=db,
-        user_id=current_user.id,
+@router.post("/reset-password", response_model=MessageResponse)
+def reset_password(payload: ResetPasswordRequest, session: SessionDep) -> MessageResponse:
+    """Consume a one-time password-reset token and set a new password."""
+    account_service.reset_password(
+        session, reset_token=payload.reset_token, new_password=payload.new_password
     )
+    return MessageResponse(message="Password reset successfully.")
 
+
+@router.get("/sessions", response_model=SessionsResponse)
+def list_sessions(user: CurrentUser, session: SessionDep) -> SessionsResponse:
+    """List active refresh-token sessions for the authenticated user."""
+    rows = token_service.list_active_sessions(session, user.id)
     return SessionsResponse(
         sessions=[
             SessionResponse(
-                id=token.id,
-                created_at=token.created_at,
-                expires_at=token.expires_at,
+                id=str(row.id),
+                created_at=row.created_at,
+                expires_at=row.expires_at,
+                user_agent=row.user_agent,
+                ip_address=row.ip_address,
             )
-            for token in active_tokens
+            for row in rows
         ]
     )
 
 
-@router.post(
-    "/sessions/revoke",
-    response_model=MessageResponse,
-    summary="Revoke one session",
-)
+@router.post("/sessions/revoke", response_model=MessageResponse)
 def revoke_session(
-    revoke_data: RevokeSessionRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_database_session),
-    logger: logging.Logger = Depends(get_application_logger),
+    payload: RevokeSessionRequest, user: CurrentUser, session: SessionDep
 ) -> MessageResponse:
-    """
-    Revoke a single refresh-token session by its identifier.
-
-    Only sessions owned by the current user can be revoked.
-
-    Args:
-        revoke_data: Identifier of the session to revoke.
-        current_user: Authenticated user.
-        db: Active database session.
-        logger: Application logger.
-
-    Returns:
-        MessageResponse: Revocation confirmation.
-
-    Raises:
-        HTTPException: If the session does not exist for this user or
-            revocation fails.
-    """
-
-    try:
-        revoked = revoke_refresh_token_by_id(
-            db=db,
-            user_id=current_user.id,
-            refresh_token_record_id=revoke_data.session_id,
-            logger=logger,
-        )
-
-    except TokenServiceError as exc:
-        logger.exception("Session revocation failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Session could not be revoked.",
-        ) from exc
-
-    if not revoked:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Session was not found.",
-        )
-
+    """Revoke one active refresh-token session owned by the authenticated user."""
+    token_service.revoke_session_by_id(
+        session, session_id=payload.session_id, user_id=user.id
+    )
     return MessageResponse(message="Session revoked successfully.")
-
-
-@router.delete(
-    "/me",
-    response_model=MessageResponse,
-    summary="Delete the authenticated account",
-)
-def delete_my_account(
-    confirmation: DeleteAccountRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_database_session),
-    password_hasher: PasswordHasher = Depends(get_password_hasher),
-    logger: logging.Logger = Depends(get_application_logger),
-) -> MessageResponse:
-    """
-    Permanently delete the authenticated user account.
-
-    Requires confirmation with the account's current password. All
-    related refresh and password-reset tokens are removed.
-
-    Args:
-        confirmation: Current password for confirmation.
-        current_user: Authenticated user.
-        db: Active database session.
-        password_hasher: Configured Argon2id password hasher.
-        logger: Application logger.
-
-    Returns:
-        MessageResponse: Deletion confirmation.
-
-    Raises:
-        HTTPException: If confirmation fails or deletion cannot be
-            completed.
-    """
-
-    try:
-        delete_user_account(
-            db=db,
-            user_id=current_user.id,
-            password=confirmation.password.get_secret_value(),
-            password_hasher=password_hasher,
-            logger=logger,
-        )
-
-        return MessageResponse(
-            message="Account deleted permanently."
-        )
-
-    except InvalidCurrentPasswordError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="The password is incorrect.",
-        ) from exc
-
-    except AccountNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(exc),
-        ) from exc
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
-        ) from exc
-
-    except AccountServiceError as exc:
-        logger.exception("Account deletion failed.")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Account could not be deleted.",
-        ) from exc

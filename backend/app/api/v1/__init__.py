@@ -1,2 +1,1 @@
-
-"""Version 1 API for Trip Pilot AI."""
+"""Versioned API v1 package."""

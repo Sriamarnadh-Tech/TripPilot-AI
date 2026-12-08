@@ -1,177 +1,150 @@
+"""Authentication and account schemas."""
 
-"""
-Request and response schemas for Trip Pilot AI authentication APIs.
-
-This module defines input validation and response serialization for
-registration, login, token management, profile updates, and password changes.
-"""
+from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
+from typing import Optional
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    EmailStr,
-    Field,
-    SecretStr,
-    StringConstraints,
-)
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
+
+from app.schemas.user import UserOut
 
 
-Password = Annotated[
-    SecretStr,
-    Field(min_length=12),
-]
-
-FullName = Annotated[
-    str,
-    StringConstraints(
-        strip_whitespace=True,
-        min_length=1,
-    ),
-]
-
-
-class UserRegisterRequest(BaseModel):
-    """Validate user registration details."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    full_name: FullName
-    email: EmailStr
-    password: Password
-
-
-class UserLoginRequest(BaseModel):
-    """Validate credentials submitted during login."""
-
-    model_config = ConfigDict(extra="forbid")
+class RegisterRequest(BaseModel):
+    """User registration payload."""
 
     email: EmailStr
-    password: SecretStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: Optional[str] = Field(default=None, max_length=255)
 
 
-class RefreshTokenRequest(BaseModel):
-    """Validate a refresh token submitted for rotation."""
+class LoginRequest(BaseModel):
+    """Credential login payload."""
 
-    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
 
-    refresh_token: SecretStr
+
+class RefreshRequest(BaseModel):
+    """Refresh-token exchange payload."""
+
+    refresh_token: str = Field(min_length=20, max_length=200)
 
 
 class LogoutRequest(BaseModel):
-    """Validate a refresh token submitted for revocation."""
+    """Logout payload for a single session."""
 
-    model_config = ConfigDict(extra="forbid")
+    refresh_token: str = Field(min_length=20, max_length=200)
 
-    refresh_token: SecretStr
+
+class ActivationRequest(BaseModel):
+    """Account activation payload."""
+
+    token: str = Field(min_length=20, max_length=200)
 
 
 class ChangePasswordRequest(BaseModel):
-    """Validate the current password and replacement password."""
+    """Password change payload."""
 
-    model_config = ConfigDict(extra="forbid")
+    current_password: SecretStr = Field(min_length=1, max_length=128)
+    new_password: SecretStr = Field(min_length=8, max_length=128)
 
-    current_password: SecretStr
-    new_password: Password
+
+class UpdateProfileRequest(BaseModel):
+    """Profile update payload."""
+
+    full_name: Optional[str] = Field(default=None, max_length=255)
+
+
+class TokenResponse(BaseModel):
+    """Access + refresh token pair issued by login, registration, or refresh."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_at: datetime
+    activation_required: bool = False
+
+
+class RegisterResponse(BaseModel):
+    """Registration outcome.
+
+    When activation is required and no email delivery is configured, the
+    activation token is returned once, clearly flagged, so the operator can
+    hand it to the user through an out-of-band channel in production.
+    """
+
+    user: UserOut
+    token: Optional[TokenResponse] = None
+    activation_required: bool = False
+    activation_token: Optional[str] = None
+    message: str
+
+
+class GoogleAuthorizeResponse(BaseModel):
+    """Redirect target for the Google OAuth authorization-code flow."""
+
+    authorization_url: str
+
+
+class GoogleCallbackResponse(BaseModel):
+    """Token pair issued after a successful Google OAuth callback."""
+
+    token: TokenResponse
+    is_new_user: bool
 
 
 class ForgotPasswordRequest(BaseModel):
-    """Validate the email address submitted for a password reset."""
-
-    model_config = ConfigDict(extra="forbid")
+    """Password-reset request payload."""
 
     email: EmailStr
 
 
 class ForgotPasswordResponse(BaseModel):
-    """Serialize the outcome of a password-reset request.
-
-    reset_token is populated only in non-production environments, where
-    no email service exists to deliver the token.
-    """
+    """Password-reset request outcome (token exposed only in non-production)."""
 
     message: str
-    reset_token: str | None = None
+    reset_token: Optional[str] = None
 
 
 class ResetPasswordRequest(BaseModel):
-    """Validate a reset token and the replacement password."""
+    """Password-reset completion payload."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    reset_token: SecretStr
-    new_password: Password
+    reset_token: str = Field(min_length=20, max_length=200)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class DeleteAccountRequest(BaseModel):
-    """Validate the password confirmation for account deletion."""
+    """Account deletion confirmation payload."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    password: SecretStr
+    password: SecretStr = Field(min_length=1, max_length=128)
 
 
 class SessionResponse(BaseModel):
-    """Serialize an active refresh-token session of the current user."""
+    """Active refresh-token session metadata."""
 
-    id: int
+    id: str
     created_at: datetime
     expires_at: datetime
+    user_agent: Optional[str] = None
+    ip_address: Optional[str] = None
 
 
 class SessionsResponse(BaseModel):
-    """Serialize all active sessions of the current user."""
+    """List of active sessions for the authenticated user."""
 
     sessions: list[SessionResponse]
 
 
 class RevokeSessionRequest(BaseModel):
-    """Validate the identifier of a session to revoke."""
+    """Single-session revocation payload."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    session_id: int = Field(gt=0)
-
-
-class UserProfileUpdateRequest(BaseModel):
-    """Validate fields supplied for updating a user profile."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    full_name: FullName | None = None
-
-    def validate_update_fields(self) -> None:
-        """Reject profile update requests containing no changes."""
-
-        if not self.model_fields_set:
-            raise ValueError("At least one profile field must be provided.")
-
-
-class UserResponse(BaseModel):
-    """Serialize public user information returned by the API."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    full_name: str
-    email: EmailStr
-    is_active: bool
-    created_at: datetime
-    updated_at: datetime
-
-
-class TokenResponse(BaseModel):
-    """Serialize access and refresh tokens returned by authentication."""
-
-    access_token: str
-    refresh_token: str
-    token_type: str
-    expires_in: int
+    session_id: str = Field(min_length=1, max_length=64)
 
 
 class MessageResponse(BaseModel):
-    """Serialize a standard API response message."""
+    """Simple confirmation message payload."""
 
     message: str

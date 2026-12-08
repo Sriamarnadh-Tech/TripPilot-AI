@@ -1,2 +1,1 @@
-
-"""Database base, engine, and session management for Trip Pilot AI."""
+"""Database package: declarative base and engine/session management."""

@@ -1,2 +1,1 @@
-
-"""Core configuration, security, and shared dependencies for Trip Pilot AI."""
+"""Core cross-cutting modules: configuration, security, logging, exceptions."""
