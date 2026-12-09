@@ -157,9 +157,19 @@ async def discover_places(
 
     provider_name = settings.places_provider
     raw_places: list[dict[str, Any]] = []
+    extra_notes: list[str] = []
     try:
         if provider_name == "overpass":
-            raw_places = await overpass.discover(category, center_lat, center_lon, radius_m)
+            try:
+                raw_places = await overpass.discover(category, center_lat, center_lon, radius_m)
+            except ProviderUnavailableError as exc:
+                logger.warning("Overpass unavailable (%s); trying Nominatim POI search.", exc)
+                raw_places = await nominatim.discover_pois(category, center_lat, center_lon, radius_m)
+                if raw_places:
+                    provider_name = "nominatim"
+                    extra_notes.append("Overpass timed out; live OpenStreetMap places retrieved via Nominatim.")
+                else:
+                    raise
         elif provider_name == "geoapify":
             raw_places = await geoapify.discover(category, center_lat, center_lon, radius_m)
         else:  # pragma: no cover - configuration validation prevents this
@@ -191,7 +201,7 @@ async def discover_places(
         "places": places,
         "provider": provider_name,
         "provider_available": True,
-        "notes": [
+        "notes": extra_notes + [
             f"Place data retrieved live from {provider_name} (OpenStreetMap data).",
             "Distances are straight-line calculations from the destination center.",
             "Road-like names and generic records are filtered out.",

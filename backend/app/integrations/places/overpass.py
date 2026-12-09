@@ -218,6 +218,7 @@ async def discover(
         },
         json_body=None,
         params={"data": query},
+        timeout_seconds=min(settings.http_timeout_seconds, 6.0),
     )
     try:
         data = response.json()

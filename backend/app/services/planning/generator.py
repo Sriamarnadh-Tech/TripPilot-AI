@@ -89,6 +89,12 @@ def generate_itinerary(
                 or not p.get("provider_place_id")
             ]
             matched = next((p for p in candidates if matches_interest(p, interest)), None)
+            if matched is None and candidates:
+                # Prefer any real discovered place of the right broad type over illustrative placeholders.
+                if interest == "food":
+                    matched = next((p for p in candidates if p.get("category") in ("restaurant", "cafe")), None)
+                else:
+                    matched = next((p for p in candidates if p.get("category") not in ("restaurant", "cafe")), None) or candidates[0]
 
             slot_cost = Decimal(str(costs[index % len(costs)])) * travelers
 

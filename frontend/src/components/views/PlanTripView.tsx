@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, Calendar, Check, MapPin } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Calendar, Check, Loader2, MapPin, Sparkles } from 'lucide-react';
 import { DESTINATION_PRESETS, formatMoney } from '../../data/travelData';
 import {
   ActivityItem,
@@ -13,7 +13,7 @@ import { DestinationArt } from '../DestinationArt';
 interface PlanTripViewProps {
   currency: CurrencyCode;
   defaultPace: TravelPace;
-  onCreateTrip: (trip: Trip) => void;
+  onCreateTrip: (trip: Trip) => void | Promise<void>;
 }
 
 const POPULAR_DESTINATIONS = [
@@ -38,6 +38,13 @@ const INTEREST_OPTIONS = [
   'Photography',
 ];
 
+const GENERATION_STEPS = [
+  'Geocoding destination & verifying coordinates...',
+  'Discovering real attractions & dining via OpenStreetMap...',
+  'Matching your interests & travel pace...',
+  'Validating schedule, travel times & budget constraints...',
+];
+
 export const PlanTripView: React.FC<PlanTripViewProps> = ({
   currency,
   defaultPace,
@@ -50,6 +57,19 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
   const [travelers, setTravelers] = useState<number>(2);
   const [pace, setPace] = useState<TravelPace>(defaultPace);
   const [interests, setInterests] = useState<string[]>(['History', 'Food']);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationStep, setGenerationStep] = useState(0);
+
+  useEffect(() => {
+    if (!isGenerating) {
+      setGenerationStep(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setGenerationStep((prev) => (prev + 1) % GENERATION_STEPS.length);
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [isGenerating]);
 
   const daysCount = useMemo(() => {
     const start = new Date(startDate);
@@ -89,8 +109,9 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
     );
   };
 
-  const handleGenerate = (e: React.FormEvent) => {
+  const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isGenerating) return;
     const cleanDestination = destination.trim() || 'Jaipur';
     const preset =
       DESTINATION_PRESETS[cleanDestination] ?? DESTINATION_PRESETS.Jaipur;
@@ -181,7 +202,12 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
       ],
     };
 
-    onCreateTrip(newTrip);
+    setIsGenerating(true);
+    try {
+      await onCreateTrip(newTrip);
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const dailyBudgetInr = Math.round(budgetInr / Math.max(1, daysCount));
@@ -367,12 +393,51 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
           </div>
 
           <div className="border-t border-stone-200 pt-5 dark:border-slate-800">
+            {isGenerating && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-4 rounded-xl border border-teal-200 bg-teal-50/70 p-4 dark:border-teal-900/70 dark:bg-teal-950/40"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-700 text-white dark:bg-teal-600">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-teal-900 dark:text-teal-200">
+                      <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                      <span>Building your verified itinerary for {destination || 'your trip'}...</span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-teal-700 dark:text-teal-300">
+                      {GENERATION_STEPS[generationStep]}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-teal-100 dark:bg-teal-900/60">
+                  <div
+                    className="h-full rounded-full bg-teal-600 transition-all duration-700 ease-out dark:bg-teal-400"
+                    style={{ width: `${Math.min(95, (generationStep + 1) * 24)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
+              disabled={isGenerating}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-75 dark:bg-teal-600 dark:hover:bg-teal-500"
             >
-              <span>Generate &amp; Save Itinerary</span>
-              <ArrowRight className="h-4 w-4" />
+              {isGenerating ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Generating &amp; Verifying Itinerary...</span>
+                </>
+              ) : (
+                <>
+                  <span>Generate &amp; Save Itinerary</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
             </button>
           </div>
         </div>
