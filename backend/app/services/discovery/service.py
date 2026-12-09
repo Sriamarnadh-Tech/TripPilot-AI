@@ -164,7 +164,9 @@ async def discover_places(
                 raw_places = await overpass.discover(category, center_lat, center_lon, radius_m)
             except ProviderUnavailableError as exc:
                 logger.warning("Overpass unavailable (%s); trying Nominatim POI search.", exc)
-                raw_places = await nominatim.discover_pois(category, center_lat, center_lon, radius_m)
+                raw_places = await nominatim.discover_pois(
+                    category, center_lat, center_lon, radius_m, destination=destination
+                )
                 if raw_places:
                     provider_name = "nominatim"
                     extra_notes.append("Overpass timed out; live OpenStreetMap places retrieved via Nominatim.")
@@ -182,10 +184,11 @@ async def discover_places(
         )
 
     # Enforce the radius independently of provider-side filtering.
+    effective_radius = max(radius_m, 20000) if provider_name == "nominatim" else radius_m
     raw_places = [
         p for p in raw_places
         if safe_float(p.get("distance_km"), float("inf")) is not None
-        and p["distance_km"] * 1000 <= radius_m
+        and p["distance_km"] * 1000 <= effective_radius
     ]
 
     places = _select_places(raw_places, category, limit)
@@ -212,7 +215,7 @@ async def discover_places(
     }
     result["notes"] = [n for n in result["notes"] if n]
 
-    if use_cache:
+    if use_cache and places:
         cache.set(key, result, settings.discovery_cache_ttl_seconds)
     return result
 

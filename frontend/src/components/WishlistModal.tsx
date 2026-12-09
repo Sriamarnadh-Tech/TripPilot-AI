@@ -99,12 +99,16 @@ export const WishlistModal: React.FC<WishlistModalProps> = ({
                         <span>{place.city}</span>
                         <span aria-hidden="true">·</span>
                         <span>{place.category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-num">
-                          {place.entryCostInr === 0
-                            ? 'Free'
-                            : formatMoney(place.entryCostInr, currency)}
-                        </span>
+                        {place.entryCostInr !== undefined && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-num">
+                              {place.entryCostInr === 0
+                                ? 'Free'
+                                : formatMoney(place.entryCostInr, currency)}
+                            </span>
+                          </>
+                        )}
                       </p>
                     </div>
                   </div>

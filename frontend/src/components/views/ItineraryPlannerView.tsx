@@ -1,14 +1,10 @@
 import React, { useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
   CheckCircle2,
   Circle,
-  Clock,
   MapPin,
   Plus,
   Share2,
-  Trash2,
 } from 'lucide-react';
 import { formatMoney, getTripEstimatedCost } from '../../data/travelData';
 import {
@@ -24,23 +20,39 @@ interface ItineraryPlannerViewProps {
   trip: Trip | null;
   currency: CurrencyCode;
   onToggleComplete: (dayNumber: number, activityId: string) => void;
-  onMoveActivity: (
-    dayNumber: number,
-    index: number,
-    direction: 'up' | 'down'
-  ) => void;
-  onRemoveActivity: (dayNumber: number, activityId: string) => void;
   onAddCustomActivity: (dayNumber: number, activity: ActivityItem) => void;
   onOpenShare: () => void;
   onNavigate: (tab: TabId) => void;
 }
 
+const StopImage: React.FC<{ imageUrl?: string; title: string; motif: ActivityItem['motif'] }> = ({
+  imageUrl,
+  title,
+  motif,
+}) => {
+  const [failed, setFailed] = useState(false);
+  if (imageUrl && !failed) {
+    return (
+      <img
+        src={imageUrl}
+        alt={title}
+        onError={() => setFailed(true)}
+        className="hidden h-16 w-24 shrink-0 rounded-xl border border-slate-200 object-cover sm:block dark:border-slate-700"
+      />
+    );
+  }
+  return (
+    <DestinationArt
+      motif={motif}
+      className="hidden h-16 w-24 shrink-0 rounded-xl border border-slate-200 sm:block dark:border-slate-700"
+    />
+  );
+};
+
 export const ItineraryPlannerView: React.FC<ItineraryPlannerViewProps> = ({
   trip,
   currency,
   onToggleComplete,
-  onMoveActivity,
-  onRemoveActivity,
   onAddCustomActivity,
   onOpenShare,
   onNavigate,
@@ -279,109 +291,49 @@ export const ItineraryPlannerView: React.FC<ItineraryPlannerViewProps> = ({
             </div>
           ) : (
             <ol className="divide-y divide-slate-200 dark:divide-slate-800">
-              {currentDay.activities.map((activity, idx) => (
+              {currentDay.activities.map((activity) => (
                 <li
                   key={activity.id}
-                  className="flex flex-col gap-4 py-4 first:pt-0 last:pb-0 md:flex-row md:items-center md:justify-between"
+                  className="flex items-center gap-4 py-4 first:pt-0 last:pb-0"
                 >
-                  <div className="flex items-start gap-4">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onToggleComplete(currentDay.dayNumber, activity.id)
-                      }
-                      aria-label={`Mark ${activity.title} as ${
-                        activity.completed ? 'incomplete' : 'completed'
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleComplete(currentDay.dayNumber, activity.id)
+                    }
+                    aria-label={`Mark ${activity.title} as ${
+                      activity.completed ? 'incomplete' : 'completed'
+                    }`}
+                    className="shrink-0 text-slate-400 transition-colors hover:text-teal-600 dark:hover:text-teal-400"
+                  >
+                    {activity.completed ? (
+                      <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Circle className="h-5 w-5" />
+                    )}
+                  </button>
+
+                  <StopImage
+                    imageUrl={activity.imageUrl}
+                    title={activity.title}
+                    motif={activity.motif}
+                  />
+
+                  <div className="min-w-0 flex-1">
+                    <h3
+                      className={`font-display text-base font-bold ${
+                        activity.completed
+                          ? 'text-slate-400 line-through dark:text-slate-500'
+                          : 'text-slate-900 dark:text-white'
                       }`}
-                      className="mt-1 shrink-0 text-slate-400 transition-colors hover:text-teal-600 dark:hover:text-teal-400"
                     >
-                      {activity.completed ? (
-                        <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <Circle className="h-5 w-5" />
-                      )}
-                    </button>
+                      {activity.title}
+                    </h3>
 
-                    <DestinationArt
-                      motif={activity.motif}
-                      className="hidden h-16 w-24 shrink-0 rounded-xl border border-slate-200 sm:block dark:border-slate-700"
-                    />
-
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-mono-num font-semibold text-teal-700 dark:text-teal-400">
-                          {activity.time}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{activity.category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="inline-flex items-center gap-1 font-mono-num">
-                          <Clock className="h-3 w-3" />
-                          {activity.durationMins}m
-                        </span>
-                      </div>
-
-                      <h3
-                        className={`mt-1 font-display text-base font-bold ${
-                          activity.completed
-                            ? 'text-slate-400 line-through dark:text-slate-500'
-                            : 'text-slate-900 dark:text-white'
-                        }`}
-                      >
-                        {activity.title}
-                      </h3>
-
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                        <MapPin className="h-3 w-3 shrink-0" />
-                        <span>{activity.location}</span>
-                      </p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                        {activity.notes}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center justify-between gap-4 md:justify-end">
-                    <span className="font-mono-num text-sm font-semibold text-slate-900 dark:text-white">
-                      {activity.costInr === 0
-                        ? 'Free'
-                        : formatMoney(activity.costInr, currency)}
-                    </span>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() =>
-                          onMoveActivity(currentDay.dayNumber, idx, 'up')
-                        }
-                        aria-label="Move stop earlier"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === currentDay.activities.length - 1}
-                        onClick={() =>
-                          onMoveActivity(currentDay.dayNumber, idx, 'down')
-                        }
-                        aria-label="Move stop later"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-35 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRemoveActivity(currentDay.dayNumber, activity.id)
-                        }
-                        aria-label={`Remove ${activity.title}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{activity.location}</span>
+                    </p>
                   </div>
                 </li>
               ))}

@@ -3,10 +3,7 @@ export type TabId =
   | 'create'
   | 'places'
   | 'planner'
-  | 'alerts'
-  | 'decisions'
-  | 'changes'
-  | 'labs';
+  | 'alerts';
 
 export type CurrencyCode = 'INR' | 'USD' | 'EUR';
 
@@ -62,6 +59,7 @@ export interface ActivityItem {
   notes: string;
   completed?: boolean;
   motif: ArtMotif;
+  imageUrl?: string;
 }
 
 export interface ItineraryDay {
@@ -69,17 +67,6 @@ export interface ItineraryDay {
   title: string;
   dateLabel: string;
   activities: ActivityItem[];
-}
-
-export interface RevisionEntry {
-  id: string;
-  revision: number;
-  timestamp: string;
-  summary: string;
-  reason: string;
-  before: string;
-  after: string;
-  budgetDeltaInr: number;
 }
 
 export interface Trip {
@@ -96,7 +83,6 @@ export interface Trip {
   endDate?: string;
   interests: string[];
   days: ItineraryDay[];
-  revisions: RevisionEntry[];
   disruptions?: DisruptionAuditEntry[];
 }
 
@@ -105,14 +91,16 @@ export interface Place {
   name: string;
   city: string;
   category: PlaceCategory;
-  rating: number;
-  reviewsCount: number;
-  durationMins: number;
-  entryCostInr: number;
-  bestTime: string;
+  rating?: number;
+  reviewsCount?: number;
+  durationMins?: number;
+  entryCostInr?: number;
+  bestTime?: string;
   summary: string;
   coords: { x: number; y: number; lat: string; lng: string };
   motif: ArtMotif;
+  imageUrl?: string;
+  sourceAttribution?: string;
 }
 
 export interface TravelAlert {
@@ -126,18 +114,6 @@ export interface TravelAlert {
   suggestedAction: string;
   timestamp: string;
   resolved: boolean;
-}
-
-export interface DecisionOption {
-  id: string;
-  topic: string;
-  title: string;
-  subtitle: string;
-  costInr: number;
-  timeImpact: string;
-  comfortLevel: 'Essential' | 'Balanced' | 'Premium';
-  tradeOff: string;
-  recommended?: boolean;
 }
 
 export interface UserProfile {

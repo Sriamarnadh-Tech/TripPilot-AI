@@ -1,7 +1,6 @@
 import {
   ArtMotif,
   CurrencyCode,
-  DecisionOption,
   DisruptionSubmission,
   Place,
   PlaceCategory,
@@ -172,18 +171,6 @@ export const INITIAL_TRIPS: Trip[] = [
         ],
       },
     ],
-    revisions: [
-      {
-        id: 'rev-1',
-        revision: 1,
-        timestamp: '2026-11-28 · 18:40',
-        summary: 'Initial 2-day balanced route compiled',
-        reason: 'User trip brief: 2 travelers, ₹15,000 budget, history & food focus.',
-        before: 'Unscheduled destination shortlist (11 places)',
-        after: '8 sequenced stops across Old City & Amer corridor (₹6,100 est.)',
-        budgetDeltaInr: 6100,
-      },
-    ],
   },
   {
     id: 'TP-3924',
@@ -230,18 +217,6 @@ export const INITIAL_TRIPS: Trip[] = [
         ],
       },
     ],
-    revisions: [
-      {
-        id: 'rev-u2',
-        revision: 2,
-        timestamp: '2026-11-24 · 11:15',
-        summary: 'Shifted boat crossing to golden hour slot',
-        reason: 'Improved light and reduced midday glare on Lake Pichola.',
-        before: '13:30 Boat Crossing',
-        after: '16:45 Sunset Boat Crossing',
-        budgetDeltaInr: 300,
-      },
-    ],
   },
   {
     id: 'TP-3710',
@@ -286,18 +261,6 @@ export const INITIAL_TRIPS: Trip[] = [
             motif: 'bazaar',
           },
         ],
-      },
-    ],
-    revisions: [
-      {
-        id: 'rev-k3',
-        revision: 3,
-        timestamp: '2026-10-18 · 09:05',
-        summary: 'Moved Kiyomizu-dera to 07:30 morning window',
-        reason: 'Avoid peak cherry blossom weekend crowd density.',
-        before: '10:30 Kiyomizu-dera',
-        after: '07:30 Kiyomizu-dera',
-        budgetDeltaInr: 0,
       },
     ],
   },
@@ -496,51 +459,6 @@ export const DISRUPTION_PRESETS: Record<
     },
   },
 };
-
-export const DECISION_OPTIONS: DecisionOption[] = [
-  {
-    id: 'dec-cab',
-    topic: 'Local Transit Mode',
-    title: 'Full-Day Private AC Sedan',
-    subtitle: '8 hrs / 80 km · Door-to-door',
-    costInr: 2400,
-    timeImpact: 'Saves ~55 mins/day across Amer & Nahargarh',
-    comfortLevel: 'Balanced',
-    tradeOff: 'Fixed driver standby avoids hailing delays on hills; minor parking wait in Old City.',
-    recommended: true,
-  },
-  {
-    id: 'dec-metro',
-    topic: 'Local Transit Mode',
-    title: 'Jaipur Metro + App Auto-Rickshaws',
-    subtitle: 'Pay-per-ride · Flexible hops',
-    costInr: 850,
-    timeImpact: 'Adds ~20 mins transfer between Old City & Amer',
-    comfortLevel: 'Essential',
-    tradeOff: 'Lowest cost and brisk in Old City lanes, but requires separate cab for Nahargarh hill.',
-  },
-  {
-    id: 'dec-stay-old',
-    topic: 'Neighborhood Base',
-    title: 'C-Scheme Boutique Heritage Stay',
-    subtitle: 'Quiet tree-lined avenue · 12 mins to Old City',
-    costInr: 4200,
-    timeImpact: '12 min ride to Hawa Mahal & Johari Bazaar',
-    comfortLevel: 'Balanced',
-    tradeOff: 'Calm evenings and reliable cab pickup compared to congested walled-city alleys.',
-    recommended: true,
-  },
-  {
-    id: 'dec-stay-wall',
-    topic: 'Neighborhood Base',
-    title: 'Walled City Haveli Guesthouse',
-    subtitle: 'Walkable to Badi Choupad',
-    costInr: 3100,
-    timeImpact: '0 min walk to morning monuments',
-    comfortLevel: 'Essential',
-    tradeOff: 'Unmatched morning walkability, though street noise continues until 22:30.',
-  },
-];
 
 export const DESTINATION_PRESETS: Record<
   string,

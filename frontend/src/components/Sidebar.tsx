@@ -4,9 +4,6 @@ import {
   CalendarRange,
   CheckCircle2,
   Compass,
-  FlaskConical,
-  GitCompareArrows,
-  History,
   KeyRound,
   LayoutDashboard,
   MapPinned,
@@ -81,24 +78,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       subtitle: 'Live disruptions',
       icon: BellRing,
       badge: unresolvedAlertsCount,
-    },
-    {
-      id: 'decisions',
-      label: 'Decision Guide',
-      subtitle: 'Smart reasoning',
-      icon: GitCompareArrows,
-    },
-    {
-      id: 'changes',
-      label: 'Itinerary Changes',
-      subtitle: 'Preview & approve',
-      icon: History,
-    },
-    {
-      id: 'labs',
-      label: 'AI Travel Labs',
-      subtitle: 'Research benchmarks',
-      icon: FlaskConical,
     },
   ];
 

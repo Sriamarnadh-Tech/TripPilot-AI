@@ -185,21 +185,6 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
       interests,
       disruptions: [],
       days: generatedDays,
-      revisions: [
-        {
-          id: `rev-${Date.now()}`,
-          revision: 1,
-          timestamp: `${new Date().toISOString().slice(0, 10)} · Just now`,
-          summary: `Created ${daysCount}-day ${pace.toLowerCase()} itinerary for ${cleanDestination}`,
-          reason: `Configured for ${travelers} traveler(s) with ${interests.join(', ')} focus.`,
-          before: 'New trip draft',
-          after: `${generatedDays.reduce((s, d) => s + d.activities.length, 0)} verified stops`,
-          budgetDeltaInr: generatedDays.reduce(
-            (s, d) => s + d.activities.reduce((a, x) => a + x.costInr, 0),
-            0
-          ),
-        },
-      ],
     };
 
     setIsGenerating(true);

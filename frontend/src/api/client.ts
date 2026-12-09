@@ -73,6 +73,7 @@ export interface BackendItineraryActivity {
   place_id?: string | null;
   is_real_place?: boolean;
   data_source?: string | null;
+  image_refs?: string[] | null;
   latitude?: number | null;
   longitude?: number | null;
   notes?: string;
@@ -165,6 +166,7 @@ export interface BackendDiscoveredPlace {
   address?: string | null;
   locality?: string | null;
   description?: string | null;
+  image_refs?: string[] | null;
   source_attribution: string;
   verification_status: string;
   data_completeness?: number;
@@ -444,6 +446,7 @@ export const api = {
       success: boolean;
       destination: string;
       resolved_location?: string | null;
+      center?: { lat: number; lon: number } | null;
       provider?: string;
       provider_available?: boolean;
       places: BackendDiscoveredPlace[];

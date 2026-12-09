@@ -27,9 +27,6 @@ const TAB_LABELS: Record<TabId, string> = {
   places: 'Discover Places',
   planner: 'Itinerary Planner',
   alerts: 'Travel Alerts',
-  decisions: 'Decision Guide',
-  changes: 'Itinerary Changes',
-  labs: 'AI Travel Labs',
 };
 
 export const Navbar: React.FC<NavbarProps> = ({

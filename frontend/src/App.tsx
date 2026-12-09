@@ -9,7 +9,6 @@ import {
   ApiError,
   BackendItineraryOut,
   BackendRepairProposal,
-  BackendRevisionItem,
   BackendTripOut,
   clearTokens,
   getAccessToken,
@@ -21,16 +20,12 @@ import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastContainer';
 import { UserProfileModal } from './components/UserProfileModal';
 import { WishlistModal } from './components/WishlistModal';
-import { AiTravelLabsView } from './components/views/AiTravelLabsView';
 import { DashboardView } from './components/views/DashboardView';
-import { DecisionGuideView } from './components/views/DecisionGuideView';
 import { DiscoverPlacesView } from './components/views/DiscoverPlacesView';
-import { ItineraryChangesView } from './components/views/ItineraryChangesView';
 import { ItineraryPlannerView } from './components/views/ItineraryPlannerView';
 import { PlanTripView } from './components/views/PlanTripView';
 import { TravelAlertsView } from './components/views/TravelAlertsView';
 import {
-  DECISION_OPTIONS,
   DEFAULT_USER,
   DISCOVER_PLACES,
   INITIAL_TRIPS,
@@ -38,7 +33,6 @@ import {
 import {
   ActivityItem,
   CurrencyCode,
-  DecisionOption,
   DisruptionAuditEntry,
   DisruptionSubmission,
   DisruptionVerdict,
@@ -81,10 +75,20 @@ function mapFrontendPace(pace: Trip['pace']): 'budget_friendly' | 'balanced' | '
   return 'balanced';
 }
 
+function extractFirstName(fullName?: string | null, email?: string | null): string {
+  const cleaned = (fullName ?? '').trim();
+  if (cleaned) {
+    const first = cleaned.split(/\s+/)[0];
+    if (first) return first;
+  }
+  const emailLocal = (email ?? '').split('@')[0]?.trim();
+  if (emailLocal) return emailLocal;
+  return 'Traveler';
+}
+
 function mapBackendTripToFrontend(
   bt: BackendTripOut,
   itinerary?: BackendItineraryOut | null,
-  backendRevisions?: BackendRevisionItem[],
   backendRepairs?: BackendRepairProposal[]
 ): Trip {
   const days = (itinerary?.days ?? []).map((d) => ({
@@ -102,6 +106,7 @@ function mapBackendTripToFrontend(
       notes: a.notes || '',
       completed: false,
       motif: 'palace' as const,
+      imageUrl: a.image_refs?.[0],
     })),
   }));
 
@@ -110,17 +115,6 @@ function mapBackendTripToFrontend(
     draft: 'Draft',
     archived: 'Archived',
   };
-
-  const revisions = (backendRevisions ?? []).map((r) => ({
-    id: `rev-${bt.id}-${r.revision_number}`,
-    revision: r.revision_number,
-    timestamp: new Date(r.committed_at).toLocaleString(),
-    summary: `${r.action.replace(/_/g, ' ')} (v${r.revision_number})`,
-    reason: r.reason,
-    before: `Revision v${Math.max(0, r.revision_number - 1)}`,
-    after: `Revision v${r.revision_number}`,
-    budgetDeltaInr: 0,
-  }));
 
   const disruptions: DisruptionAuditEntry[] = (backendRepairs ?? []).map((p) => ({
     id: `rep-${p.id}`,
@@ -155,7 +149,6 @@ function mapBackendTripToFrontend(
     endDate: bt.end_date,
     interests: bt.preferences?.interests ?? ['history', 'food'],
     days,
-    revisions,
     disruptions,
   };
 }
@@ -306,12 +299,11 @@ export default function App() {
       }
       const hydrated = await Promise.all(
         backendTrips.map(async (bt) => {
-          const [itin, revs, reps] = await Promise.all([
+          const [itin, reps] = await Promise.all([
             api.getCurrentItinerary(bt.id).catch(() => null),
-            api.listRevisions(bt.id).catch(() => ({ revisions: [] })),
             api.listRepairs(bt.id).catch(() => ({ proposals: [] })),
           ]);
-          return mapBackendTripToFrontend(bt, itin, revs.revisions, reps.proposals);
+          return mapBackendTripToFrontend(bt, itin, reps.proposals);
         })
       );
       setTrips(hydrated);
@@ -329,9 +321,10 @@ export default function App() {
     api
       .getMe()
       .then((profile) => {
+        const firstName = extractFirstName(profile.full_name, profile.email);
         setUser((prev) => ({
           ...prev,
-          name: profile.full_name || profile.email.split('@')[0],
+          name: firstName,
           email: profile.email,
           role: 'Member',
         }));
@@ -351,19 +344,26 @@ export default function App() {
   };
 
   const handleSignIn = (name: string, email: string) => {
-    setUser((prev) => ({ ...prev, name, email, role: 'Member' }));
+    const firstName = extractFirstName(name, email);
+    setUser((prev) => ({ ...prev, name: firstName, email, role: 'Member' }));
     setIsUnlocked(true);
     setAuthModalOpen(false);
     void syncTripsFromBackend();
-    pushToast(`Welcome, ${name}`, 'Your workspace preferences are synced.', 'success');
+    pushToast(`Welcome, ${firstName}`, 'Your workspace preferences are synced.', 'success');
   };
 
-  const handleSignOut = () => {
-    void api.logout();
-    setIsUnlocked(false);
-    setProfileModalOpen(false);
-    setUser(DEFAULT_USER);
-    pushToast('Session locked', 'Continue as guest or sign back in anytime.');
+  const handleSignOut = async () => {
+    try {
+      await api.logout();
+    } catch {
+      clearTokens();
+    } finally {
+      setIsUnlocked(false);
+      setProfileModalOpen(false);
+      setUser(DEFAULT_USER);
+      setAuthModalOpen(true);
+      pushToast('Signed out', 'Your session has been terminated.');
+    }
   };
 
   const handleCreateTrip = async (newTrip: Trip) => {
@@ -404,11 +404,8 @@ export default function App() {
             accessibility_required: false,
           },
         });
-        const [itin, revs] = await Promise.all([
-          api.getCurrentItinerary(created.id).catch(() => null),
-          api.listRevisions(created.id).catch(() => ({ revisions: [] })),
-        ]);
-        const mapped = mapBackendTripToFrontend(created, itin, revs.revisions);
+        const itin = await api.getCurrentItinerary(created.id).catch(() => null);
+        const mapped = mapBackendTripToFrontend(created, itin);
         setTrips((prev) => [mapped, ...prev]);
         setActiveTripId(mapped.id);
         setActiveTab('planner');
@@ -529,15 +526,16 @@ export default function App() {
 
     const newActivity: ActivityItem = {
       id: `act-${Date.now()}`,
-      time: place.bestTime.split('–')[0].trim().slice(0, 5) || '14:00',
+      time: (place.bestTime ?? '14:00').split('–')[0].trim().slice(0, 5) || '14:00',
       title: place.name,
       location: place.city,
       category: place.category,
-      durationMins: place.durationMins,
-      costInr: place.entryCostInr,
+      durationMins: place.durationMins ?? 90,
+      costInr: place.entryCostInr ?? 0,
       notes: place.summary,
       completed: false,
       motif: place.motif,
+      imageUrl: place.imageUrl,
     };
 
     const updatedDays = activeTrip.days.map((day, idx) =>
@@ -547,24 +545,10 @@ export default function App() {
     setTrips((prev) =>
       prev.map((trip) => {
         if (trip.id !== activeTrip.id) return trip;
-        const nextRev = trip.revision + 1;
         return {
           ...trip,
-          revision: nextRev,
+          revision: trip.revision + 1,
           days: updatedDays,
-          revisions: [
-            ...trip.revisions,
-            {
-              id: `rev-${Date.now()}`,
-              revision: nextRev,
-              timestamp: 'Just now',
-              summary: `Added ${place.name} to Day 1`,
-              reason: 'User added stop from Discover Places.',
-              before: `${trip.days[0]?.activities.length ?? 0} Day 1 stops`,
-              after: `${(trip.days[0]?.activities.length ?? 0) + 1} Day 1 stops`,
-              budgetDeltaInr: place.entryCostInr,
-            },
-          ],
         };
       })
     );
@@ -603,47 +587,6 @@ export default function App() {
     );
   };
 
-  const handleMoveActivity = (
-    dayNumber: number,
-    index: number,
-    direction: 'up' | 'down'
-  ) => {
-    if (!requireUnlock('reorder itinerary stops') || !activeTrip) return;
-    const updatedDays = activeTrip.days.map((day) => {
-      if (day.dayNumber !== dayNumber) return day;
-      const targetIdx = direction === 'up' ? index - 1 : index + 1;
-      if (targetIdx < 0 || targetIdx >= day.activities.length) return day;
-      const copy = [...day.activities];
-      [copy[index], copy[targetIdx]] = [copy[targetIdx], copy[index]];
-      return { ...day, activities: copy };
-    });
-    setTrips((prev) =>
-      prev.map((trip) =>
-        trip.id !== activeTrip.id ? trip : { ...trip, days: updatedDays }
-      )
-    );
-    void persistItineraryToBackend(activeTrip, updatedDays, `Reordered Day ${dayNumber} stops`);
-  };
-
-  const handleRemoveActivity = (dayNumber: number, activityId: string) => {
-    if (!requireUnlock('remove itinerary stops') || !activeTrip) return;
-    const updatedDays = activeTrip.days.map((day) =>
-      day.dayNumber !== dayNumber
-        ? day
-        : {
-            ...day,
-            activities: day.activities.filter((a) => a.id !== activityId),
-          }
-    );
-    setTrips((prev) =>
-      prev.map((trip) =>
-        trip.id !== activeTrip.id ? trip : { ...trip, days: updatedDays }
-      )
-    );
-    void persistItineraryToBackend(activeTrip, updatedDays, `Removed stop from Day ${dayNumber}`);
-    pushToast('Stop removed from itinerary');
-  };
-
   const handleAddCustomActivity = (dayNumber: number, activity: ActivityItem) => {
     if (!requireUnlock('add custom stops') || !activeTrip) return;
     const updatedDays = activeTrip.days.map((day) =>
@@ -654,24 +597,10 @@ export default function App() {
     setTrips((prev) =>
       prev.map((trip) => {
         if (trip.id !== activeTrip.id) return trip;
-        const nextRev = trip.revision + 1;
         return {
           ...trip,
-          revision: nextRev,
+          revision: trip.revision + 1,
           days: updatedDays,
-          revisions: [
-            ...trip.revisions,
-            {
-              id: `rev-${Date.now()}`,
-              revision: nextRev,
-              timestamp: 'Just now',
-              summary: `Added custom stop: ${activity.title}`,
-              reason: `Manual addition to Day ${dayNumber} (${activity.time}).`,
-              before: 'Previous schedule',
-              after: `Includes ${activity.title}`,
-              budgetDeltaInr: activity.costInr,
-            },
-          ],
         };
       })
     );
@@ -857,58 +786,15 @@ export default function App() {
           disruptions: (trip.disruptions ?? []).map((d) =>
             d.id === auditId ? { ...d, applied: true } : d
           ),
-          revisions: [
-            ...trip.revisions,
-            {
-              id: `rev-${Date.now()}`,
-              revision: nextRev,
-              timestamp: 'Just now',
-              summary: `Adapted Day ${audit.targetDay} (${targetAct?.title ?? 'Stop'}) for ${audit.disruptionType}`,
-              reason: audit.claimStatement,
-              before: targetAct ? `${targetAct.time} ${targetAct.title}` : 'Original slot',
-              after: audit.recommendedAction,
-              budgetDeltaInr: 0,
-            },
-          ],
         };
       })
     );
 
     pushToast(
       'Itinerary adapted',
-      'Revision logged in Itinerary Changes.',
+      'Itinerary updated for reported disruption.',
       'success'
     );
-  };
-
-  const handleApplyDecision = (option: DecisionOption) => {
-    if (!requireUnlock('apply decision choices')) return;
-    if (activeTrip) {
-      setTrips((prev) =>
-        prev.map((trip) => {
-          if (trip.id !== activeTrip.id) return trip;
-          const nextRev = trip.revision + 1;
-          return {
-            ...trip,
-            revision: nextRev,
-            revisions: [
-              ...trip.revisions,
-              {
-                id: `rev-${Date.now()}`,
-                revision: nextRev,
-                timestamp: 'Just now',
-                summary: `Selected ${option.title} (${option.topic})`,
-                reason: option.timeImpact,
-                before: 'Default trip logistics',
-                after: option.title,
-                budgetDeltaInr: 0,
-              },
-            ],
-          };
-        })
-      );
-    }
-    pushToast('Choice applied', `${option.title} saved to trip plan.`, 'success');
   };
 
   return (
@@ -978,6 +864,7 @@ export default function App() {
               places={DISCOVER_PLACES}
               activeDestination={activeTrip?.destination ?? 'Jaipur'}
               isAuthenticated={user.role === 'Member' && Boolean(getAccessToken())}
+              theme={theme}
               wishlistIds={wishlistIds}
               currency={currency}
               onToggleWishlist={handleToggleWishlist}
@@ -990,8 +877,6 @@ export default function App() {
               trip={activeTrip}
               currency={currency}
               onToggleComplete={handleToggleActivityComplete}
-              onMoveActivity={handleMoveActivity}
-              onRemoveActivity={handleRemoveActivity}
               onAddCustomActivity={handleAddCustomActivity}
               onOpenShare={() => setShareModalOpen(true)}
               onNavigate={setActiveTab}
@@ -1007,26 +892,6 @@ export default function App() {
               onApplyAdaptation={handleApplyDisruptionAdaptation}
             />
           )}
-
-          {activeTab === 'decisions' && (
-            <DecisionGuideView
-              options={DECISION_OPTIONS}
-              currency={currency}
-              onApplyChoice={handleApplyDecision}
-            />
-          )}
-
-          {activeTab === 'changes' && (
-            <ItineraryChangesView
-              trip={activeTrip}
-              currency={currency}
-              onNavigate={setActiveTab}
-            />
-          )}
-
-          {activeTab === 'labs' && (
-            <AiTravelLabsView trip={activeTrip} currency={currency} />
-          )}
         </main>
       </div>
 
@@ -1041,13 +906,6 @@ export default function App() {
         open={profileModalOpen}
         user={user}
         onClose={() => setProfileModalOpen(false)}
-        onSave={(updated) => {
-          setUser(updated);
-          if (user.role === 'Member' && getAccessToken()) {
-            void api.updateMe({ full_name: updated.name }).catch(() => undefined);
-          }
-          pushToast('Profile updated', 'Default pace and notes saved.', 'success');
-        }}
         onSignOut={handleSignOut}
       />
 

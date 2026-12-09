@@ -105,16 +105,16 @@ async def reverse_geocode(latitude: float, longitude: float) -> Optional[str]:
 
 
 _NOMINATIM_POI_TERMS: dict[str, tuple[str, ...]] = {
-    "attractions": ("museum", "fort", "palace", "monument", "temple"),
+    "attractions": ("fort", "museum", "temple", "palace", "monument"),
     "museums": ("museum", "gallery"),
     "restaurants": ("restaurant",),
     "cafes": ("cafe",),
     "parks": ("park", "garden"),
-    "nature": ("park", "beach", "lake", "viewpoint"),
+    "nature": ("park", "lake", "beach", "viewpoint"),
     "shopping": ("market", "mall", "bazaar"),
-    "cultural": ("theatre", "arts centre", "museum"),
-    "adventure": ("theme park", "water park", "zoo", "aquarium"),
-    "both": ("museum", "monument", "park", "beach", "restaurant", "cafe"),
+    "cultural": ("museum", "temple", "theatre", "fort"),
+    "adventure": ("theme park", "water park", "zoo", "fort"),
+    "both": ("fort", "museum", "temple", "park", "restaurant", "cafe"),
 }
 
 
@@ -123,15 +123,18 @@ async def discover_pois(
     latitude: float,
     longitude: float,
     radius_m: int,
+    *,
+    destination: Optional[str] = None,
 ) -> list[dict[str, Any]]:
-    """Discover real OSM points of interest via Nominatim bounded viewbox search.
+    """Discover real OSM points of interest via Nominatim search.
 
     Used as a live OpenStreetMap fallback when Overpass is unreachable.
     Respects Nominatim's rate limit and never fabricates data.
     """
     settings = get_settings()
-    delta_lat = max(radius_m / 111320.0, 0.08)
-    delta_lon = max(radius_m / (111320.0 * max(math.cos(math.radians(latitude)), 0.2)), 0.08)
+    effective_radius = max(radius_m, 20000)
+    delta_lat = max(effective_radius / 111320.0, 0.18)
+    delta_lon = max(effective_radius / (111320.0 * max(math.cos(math.radians(latitude)), 0.2)), 0.18)
     viewbox = (
         f"{longitude - delta_lon:.5f},{latitude + delta_lat:.5f},"
         f"{longitude + delta_lon:.5f},{latitude - delta_lat:.5f}"
@@ -140,8 +143,19 @@ async def discover_pois(
     terms = _NOMINATIM_POI_TERMS.get(category, _NOMINATIM_POI_TERMS["both"])
     places: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    dest_clean = (destination or "").strip()
 
     for term in terms:
+        query_str = f"{term} in {dest_clean}" if dest_clean else term
+        params: dict[str, Any] = {
+            "q": query_str,
+            "viewbox": viewbox,
+            "format": "jsonv2",
+            "addressdetails": 1,
+            "limit": 10,
+        }
+        if not dest_clean:
+            params["bounded"] = 1
         try:
             response = await request_with_retries(
                 "GET",
@@ -152,18 +166,11 @@ async def discover_pois(
                     "User-Agent": settings.osm_user_agent,
                     "Accept": "application/json",
                 },
-                params={
-                    "q": term,
-                    "viewbox": viewbox,
-                    "bounded": 1,
-                    "format": "jsonv2",
-                    "addressdetails": 1,
-                    "limit": 10,
-                },
+                params=params,
             )
             data = response.json()
         except (ProviderUnavailableError, ValueError) as exc:
-            logger.debug("Nominatim POI search for '%s' failed: %s", term, exc)
+            logger.debug("Nominatim POI search for '%s' failed: %s", query_str, exc)
             continue
 
         for item in data if isinstance(data, list) else []:
@@ -173,6 +180,9 @@ async def discover_pois(
             lat = safe_float(item.get("lat"))
             lon = safe_float(item.get("lon"))
             if lat is None or lon is None:
+                continue
+            dist_km = round(haversine_km(latitude, longitude, lat, lon), 3)
+            if dist_km * 1000 > effective_radius:
                 continue
             osm_type = str(item.get("osm_type") or "node")
             osm_id = item.get("osm_id")
@@ -185,6 +195,9 @@ async def discover_pois(
 
             item_class = str(item.get("class") or "").casefold()
             item_type = str(item.get("type") or "").casefold()
+            if item_type in ("administrative", "city", "town", "village", "college", "school", "hotel", "guest_house", "hostel"):
+                if term not in ("restaurant", "cafe"):
+                    continue
             is_food = term in ("restaurant", "cafe") or item_type in ("restaurant", "cafe", "fast_food")
             norm_cat = "restaurant" if is_food else "attraction"
             subcat = None
@@ -194,7 +207,6 @@ async def discover_pois(
             addr = item.get("address") or {}
             locality = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district")
             address_str = item.get("display_name")
-            dist_km = round(haversine_km(latitude, longitude, lat, lon), 3)
 
             fields = {
                 "address": address_str,
