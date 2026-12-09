@@ -127,8 +127,8 @@ class Settings(BaseSettings):
     http_timeout_seconds: float = Field(default=10.0, gt=0)
     http_max_retries: int = Field(default=2, ge=0, le=5)
 
-    places_provider: Literal["overpass", "geoapify"] = "overpass"
-    geocoding_provider: Literal["nominatim", "open_meteo"] = "nominatim"
+    places_provider: Literal["overpass", "geoapify", "olamaps"] = "overpass"
+    geocoding_provider: Literal["nominatim", "open_meteo", "olamaps"] = "nominatim"
     weather_provider: Literal["open_meteo"] = "open_meteo"
     routing_provider: Literal["osrm", "haversine"] = "osrm"
 
@@ -144,6 +144,9 @@ class Settings(BaseSettings):
     geoapify_api_key: Optional[str] = None
     geoapify_base_url: str = "https://api.geoapify.com/v2/places"
     geoapify_rate_limit_seconds: float = Field(default=0.2, ge=0)
+    ola_maps_api_key: Optional[str] = None
+    ola_maps_base_url: str = "https://api.olamaps.io"
+    ola_maps_rate_limit_seconds: float = Field(default=0.05, ge=0)
     osm_contact_email: Optional[str] = None
 
     # ------------------------------------------------------------------
@@ -347,6 +350,10 @@ class Settings(BaseSettings):
         if self.places_provider == "geoapify" and not self.geoapify_api_key:
             raise ValueError(
                 "PLACES_PROVIDER is set to 'geoapify' but GEOAPIFY_API_KEY is missing."
+            )
+        if (self.places_provider == "olamaps" or self.geocoding_provider == "olamaps") and not self.ola_maps_api_key:
+            raise ValueError(
+                "OLA_MAPS_API_KEY is required when PLACES_PROVIDER or GEOCODING_PROVIDER is 'olamaps'."
             )
         return self
 

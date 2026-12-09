@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.exceptions import ProviderUnavailableError
 from app.integrations.cache import cache_key, get_cache
 from app.integrations.places import catalog as curated_catalog
-from app.integrations.places import geoapify, nominatim, overpass
+from app.integrations.places import geoapify, nominatim, olamaps, overpass
 from app.integrations.places.normalization import safe_float
 from app.integrations.weather import open_meteo
 from app.services.discovery.selection import (
@@ -47,14 +47,18 @@ async def geocode_destination(
     notes: list[str] = []
     chosen = provider or settings.geocoding_provider
     providers = [chosen]
-    for fallback in ("nominatim", "open_meteo"):
+    for fallback in ("olamaps", "nominatim", "open_meteo"):
         if fallback != chosen:
             providers.append(fallback)
 
     last_error: Optional[str] = None
     for provider_name in providers:
         try:
-            if provider_name == "nominatim":
+            if provider_name == "olamaps":
+                if not settings.ola_maps_api_key:
+                    continue
+                results = await olamaps.geocode(destination)
+            elif provider_name == "nominatim":
                 results = await nominatim.geocode(destination)
             elif provider_name == "open_meteo":
                 results = await open_meteo.geocode(destination)
@@ -159,7 +163,9 @@ async def discover_places(
     raw_places: list[dict[str, Any]] = []
     extra_notes: list[str] = []
     try:
-        if provider_name == "overpass":
+        if provider_name == "olamaps":
+            raw_places = await olamaps.discover(category, center_lat, center_lon, radius_m)
+        elif provider_name == "overpass":
             try:
                 raw_places = await overpass.discover(category, center_lat, center_lon, radius_m)
             except ProviderUnavailableError as exc:
@@ -184,7 +190,7 @@ async def discover_places(
         )
 
     # Enforce the radius independently of provider-side filtering.
-    effective_radius = max(radius_m, 20000) if provider_name == "nominatim" else radius_m
+    effective_radius = max(radius_m, 20000) if provider_name in ("nominatim", "olamaps") else radius_m
     raw_places = [
         p for p in raw_places
         if safe_float(p.get("distance_km"), float("inf")) is not None

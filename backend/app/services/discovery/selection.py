@@ -25,7 +25,7 @@ def place_quality_score(place: dict[str, Any]) -> tuple[int, int, float, str]:
     normalized_name = normalize_name_for_matching(name)
 
     if place.get("category") == "attraction":
-        if any(c.startswith("tourism.attraction") for c in categories) or place.get("provider") == "openstreetmap":
+        if any(c.startswith("tourism.attraction") for c in categories) or place.get("provider") in ("openstreetmap", "olamaps"):
             category_rank = 0
         elif any(c.startswith("entertainment.museum") for c in categories):
             category_rank = 1
