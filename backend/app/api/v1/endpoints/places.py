@@ -65,3 +65,35 @@ async def geocode(
 ) -> dict:
     """Geocode a destination with explicit provider availability reporting."""
     return await geocode_destination(query)
+
+
+@router.get("/verify")
+async def verify_place(
+    user: CurrentUser,
+    destination: str = Query(min_length=1, max_length=150),
+    query: str = Query(min_length=1, max_length=150),
+) -> dict:
+    """Verify that a custom place name exists within the target destination."""
+    from app.core.config import get_settings
+    from app.integrations.places import olamaps
+
+    settings = get_settings()
+    if settings.places_provider == "olamaps" and settings.ola_maps_api_key:
+        return await olamaps.verify_place_in_destination(query, destination)
+
+    geo = await geocode_destination(f"{query}, {destination}")
+    if not geo.get("provider_available"):
+        return {
+            "verified": False,
+            "message": f"'{query}' could not be verified in {destination}.",
+        }
+    return {
+        "verified": True,
+        "place": {
+            "name": query.strip(),
+            "address": geo.get("resolved_name") or destination,
+            "latitude": geo.get("latitude"),
+            "longitude": geo.get("longitude"),
+            "types": [],
+        },
+    }

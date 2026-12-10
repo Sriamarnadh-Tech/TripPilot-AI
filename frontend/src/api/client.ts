@@ -455,6 +455,21 @@ export const api = {
       `/places/discover?destination=${encodeURIComponent(destination)}&category=${encodeURIComponent(category)}&limit=${limit}`
     ),
 
+  verifyPlace: (destination: string, query: string) =>
+    request<{
+      verified: boolean;
+      message?: string;
+      place?: {
+        name: string;
+        address: string;
+        latitude?: number | null;
+        longitude?: number | null;
+        types?: string[];
+      };
+    }>(
+      `/places/verify?destination=${encodeURIComponent(destination)}&query=${encodeURIComponent(query)}`
+    ),
+
   getWeather: (destination: string, forecastDays = 3): Promise<Record<string, unknown>> =>
     request(`/weather?destination=${encodeURIComponent(destination)}&forecast_days=${forecastDays}`),
 

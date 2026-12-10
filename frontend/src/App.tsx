@@ -55,12 +55,57 @@ const STORAGE_KEYS = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function mapBackendCategory(cat?: string): ActivityItem['category'] {
-  const c = (cat ?? '').toLowerCase();
-  if (c.includes('food') || c.includes('culinary') || c.includes('dining')) return 'Culinary';
-  if (c.includes('nature') || c.includes('park') || c.includes('garden')) return 'Nature';
-  if (c.includes('shop') || c.includes('market') || c.includes('bazaar')) return 'Markets';
+function mapBackendCategory(cat?: string, title?: string): ActivityItem['category'] {
+  const c = `${cat ?? ''} ${title ?? ''}`.toLowerCase();
+  if (
+    c.includes('restaurant') ||
+    c.includes('cafe') ||
+    c.includes('bakery') ||
+    c.includes('food') ||
+    c.includes('culinary') ||
+    c.includes('dining') ||
+    c.includes('dhaba') ||
+    c.includes('bistro') ||
+    c.includes('sweet')
+  ) {
+    return 'Culinary';
+  }
+  if (
+    c.includes('nature') ||
+    c.includes('park') ||
+    c.includes('garden') ||
+    c.includes('lake') ||
+    c.includes('beach') ||
+    c.includes('waterfall') ||
+    c.includes('viewpoint') ||
+    c.includes('sanctuary')
+  ) {
+    return 'Nature';
+  }
+  if (c.includes('shop') || c.includes('market') || c.includes('bazaar') || c.includes('mall')) {
+    return 'Markets';
+  }
   return 'Heritage';
+}
+
+function deriveMotif(category: ActivityItem['category'], title?: string): ActivityItem['motif'] {
+  const t = (title ?? '').toLowerCase();
+  if (t.includes('fort') || t.includes('qila') || t.includes('citadel')) return 'fort';
+  if (
+    t.includes('temple') ||
+    t.includes('mandir') ||
+    t.includes('shrine') ||
+    t.includes('church') ||
+    t.includes('mosque') ||
+    t.includes('masjid') ||
+    t.includes('gurudwara')
+  ) {
+    return 'temple';
+  }
+  if (t.includes('jantar') || t.includes('observatory')) return 'observatory';
+  if (category === 'Culinary' || category === 'Markets') return 'bazaar';
+  if (category === 'Nature') return 'lake';
+  return 'palace';
 }
 
 function mapBackendPace(style?: string): Trip['pace'] {
@@ -95,19 +140,22 @@ function mapBackendTripToFrontend(
     dayNumber: d.day_number,
     title: d.theme || `Day ${d.day_number} in ${bt.destination}`,
     dateLabel: d.date || `Day ${d.day_number}`,
-    activities: (d.activities ?? []).map((a, idx) => ({
-      id: a.id || `act-${bt.id}-${d.day_number}-${idx}`,
-      time: a.start_time || '09:30',
-      title: a.title,
-      location: a.location_name || bt.destination,
-      category: mapBackendCategory(a.category),
-      durationMins: a.duration_minutes ?? 90,
-      costInr: Math.round(Number(a.estimated_cost ?? 0)),
-      notes: a.notes || '',
-      completed: false,
-      motif: 'palace' as const,
-      imageUrl: a.image_refs?.[0],
-    })),
+    activities: (d.activities ?? []).map((a, idx) => {
+      const category = mapBackendCategory(a.category, a.title);
+      return {
+        id: a.id || `act-${bt.id}-${d.day_number}-${idx}`,
+        time: a.start_time || '09:30',
+        title: a.title,
+        location: a.location_name || bt.destination,
+        category,
+        durationMins: a.duration_minutes ?? 90,
+        costInr: Math.round(Number(a.estimated_cost ?? 0)),
+        notes: a.notes || '',
+        completed: false,
+        motif: deriveMotif(category, a.title),
+        imageUrl: a.image_refs?.[0],
+      };
+    }),
   }));
 
   const statusMap: Record<string, Trip['status']> = {
@@ -832,7 +880,6 @@ export default function App() {
             <DashboardView
               trips={trips}
               activeTrip={activeTrip}
-              currency={currency}
               wishlistCount={wishlistIds.length}
               isUnlocked={isUnlocked}
               onUnlockGuest={handleUnlockGuest}
@@ -853,7 +900,6 @@ export default function App() {
 
           {activeTab === 'create' && (
             <PlanTripView
-              currency={currency}
               defaultPace={user.preferredPace}
               onCreateTrip={handleCreateTrip}
             />
@@ -875,7 +921,6 @@ export default function App() {
           {activeTab === 'planner' && (
             <ItineraryPlannerView
               trip={activeTrip}
-              currency={currency}
               onToggleComplete={handleToggleActivityComplete}
               onAddCustomActivity={handleAddCustomActivity}
               onOpenShare={() => setShareModalOpen(true)}

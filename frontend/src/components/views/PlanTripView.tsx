@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Calendar, Check, Loader2, MapPin, Sparkles } from 'lucide-react';
-import { DESTINATION_PRESETS, formatMoney } from '../../data/travelData';
+import { DESTINATION_PRESETS } from '../../data/travelData';
 import {
   ActivityItem,
-  CurrencyCode,
   ItineraryDay,
   TravelPace,
   Trip,
@@ -11,7 +10,6 @@ import {
 import { DestinationArt } from '../DestinationArt';
 
 interface PlanTripViewProps {
-  currency: CurrencyCode;
   defaultPace: TravelPace;
   onCreateTrip: (trip: Trip) => void | Promise<void>;
 }
@@ -40,21 +38,18 @@ const INTEREST_OPTIONS = [
 
 const GENERATION_STEPS = [
   'Geocoding destination & verifying coordinates...',
-  'Discovering real attractions & dining via OpenStreetMap...',
+  'Discovering real attractions & dining via Ola Maps...',
   'Matching your interests & travel pace...',
-  'Validating schedule, travel times & budget constraints...',
+  'Validating schedule & travel times...',
 ];
 
 export const PlanTripView: React.FC<PlanTripViewProps> = ({
-  currency,
   defaultPace,
   onCreateTrip,
 }) => {
   const [destination, setDestination] = useState('Jaipur');
   const [startDate, setStartDate] = useState('2026-12-01');
   const [endDate, setEndDate] = useState('2026-12-03');
-  const [budgetInr, setBudgetInr] = useState<number>(10000);
-  const [travelers, setTravelers] = useState<number>(2);
   const [pace, setPace] = useState<TravelPace>(defaultPace);
   const [interests, setInterests] = useState<string[]>(['History', 'Food']);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -93,10 +88,6 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
 
   const handlePresetClick = (city: string) => {
     setDestination(city);
-    const preset = DESTINATION_PRESETS[city];
-    if (preset) {
-      setBudgetInr(preset.suggestedBudgetInr);
-    }
   };
 
   const toggleInterest = (item: string) => {
@@ -149,8 +140,8 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
                 : sample.location,
               category: sample.category,
               durationMins: pace === 'Relaxed' ? 120 : 90,
-              costInr: Math.round(sample.costInr * (travelers / 2)),
-              notes: `Verified for ${pace.toLowerCase()} pace (${travelers} travelers).`,
+              costInr: sample.costInr,
+              notes: `Verified for ${pace.toLowerCase()} pace.`,
               completed: false,
               motif: sample.motif,
             };
@@ -174,8 +165,8 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
       id: tripId,
       destination: cleanDestination,
       country: preset?.country ?? 'India',
-      budgetInr: Math.max(1000, budgetInr),
-      travelers,
+      budgetInr: Math.max(10000, daysCount * 5000),
+      travelers: 1,
       pace,
       status: 'Active',
       revision: 1,
@@ -194,9 +185,6 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
       setIsGenerating(false);
     }
   };
-
-  const dailyBudgetInr = Math.round(budgetInr / Math.max(1, daysCount));
-  const perPersonInr = Math.round(budgetInr / Math.max(1, travelers));
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -298,53 +286,19 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Total Budget (INR) *
-              </label>
-              <input
-                type="number"
-                required
-                min={1000}
-                step={500}
-                value={budgetInr}
-                onChange={(e) => setBudgetInr(Math.max(0, Number(e.target.value)))}
-                className="font-mono-num h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Number of Travelers
-              </label>
-              <select
-                value={travelers}
-                onChange={(e) => setTravelers(Number(e.target.value))}
-                className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
-                  <option key={count} value={count}>
-                    {count} traveler(s)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Travel Style
-              </label>
-              <select
-                value={pace}
-                onChange={(e) => setPace(e.target.value as TravelPace)}
-                className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <option value="Relaxed">Relaxed</option>
-                <option value="Balanced">Balanced</option>
-                <option value="Fast-Paced">Fast-Paced</option>
-              </select>
-            </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Travel Style
+            </label>
+            <select
+              value={pace}
+              onChange={(e) => setPace(e.target.value as TravelPace)}
+              className="h-10 w-full rounded-lg border border-stone-200 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            >
+              <option value="Relaxed">Relaxed</option>
+              <option value="Balanced">Balanced</option>
+              <option value="Fast-Paced">Fast-Paced</option>
+            </select>
           </div>
 
           <div>
@@ -432,13 +386,13 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
       <aside className="flex flex-col justify-between rounded-2xl border border-stone-200 bg-white p-6 lg:col-span-4 dark:border-slate-800 dark:bg-slate-900">
         <div>
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Live Trip Estimate
+            Trip Summary
           </p>
           <h2 className="mt-1 font-display text-xl font-bold text-slate-900 dark:text-white">
             {destination || 'Custom Destination'}
           </h2>
           <p className="mt-0.5 font-mono-num text-xs text-slate-500 dark:text-slate-400">
-            {daysCount} {daysCount === 1 ? 'Day' : 'Days'} · {travelers} Traveler(s) · {pace}
+            {daysCount} {daysCount === 1 ? 'Day' : 'Days'} · {pace}
           </p>
 
           <DestinationArt
@@ -455,47 +409,29 @@ export const PlanTripView: React.FC<PlanTripViewProps> = ({
           <dl className="mt-5 divide-y divide-stone-200 text-sm dark:divide-slate-800">
             <div className="flex items-center justify-between py-2.5">
               <dt className="text-xs text-slate-500 dark:text-slate-400">
-                Daily Target Spend
+                Duration
               </dt>
               <dd className="font-mono-num font-semibold text-slate-900 dark:text-white">
-                {formatMoney(dailyBudgetInr, currency)} / day
+                {daysCount} {daysCount === 1 ? 'Day' : 'Days'}
               </dd>
             </div>
             <div className="flex items-center justify-between py-2.5">
               <dt className="text-xs text-slate-500 dark:text-slate-400">
-                Per-Traveler Share
+                Travel Style
               </dt>
-              <dd className="font-mono-num font-semibold text-slate-900 dark:text-white">
-                {formatMoney(perPersonInr, currency)} / person
+              <dd className="font-semibold text-slate-900 dark:text-white">
+                {pace}
               </dd>
             </div>
             <div className="flex items-center justify-between py-2.5">
               <dt className="text-xs text-slate-500 dark:text-slate-400">
-                Verified Stops
+                Planned Stops
               </dt>
               <dd className="font-mono-num font-semibold text-slate-900 dark:text-white">
                 {daysCount * (pace === 'Relaxed' ? 2 : pace === 'Balanced' ? 3 : 4)} stops
               </dd>
             </div>
           </dl>
-        </div>
-
-        <div className="mt-6 border-t border-stone-200 pt-4 dark:border-slate-800">
-          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-            Estimated Allocation Split
-          </p>
-          <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-slate-800">
-            <div className="w-[42%] bg-teal-600" title="Stay 42%" />
-            <div className="w-[26%] bg-emerald-600" title="Dining 26%" />
-            <div className="w-[20%] bg-amber-500" title="Sightseeing 20%" />
-            <div className="w-[12%] bg-slate-400" title="Transit 12%" />
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-            <span>Stay 42%</span>
-            <span>Dining 26%</span>
-            <span>Sightseeing 20%</span>
-            <span>Transit 12%</span>
-          </div>
         </div>
       </aside>
     </div>

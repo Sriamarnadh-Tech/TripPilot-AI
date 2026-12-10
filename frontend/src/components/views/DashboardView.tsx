@@ -8,14 +8,12 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { formatMoney, getTripEstimatedCost } from '../../data/travelData';
-import { CurrencyCode, TabId, Trip, TripStatus } from '../../types/travel';
+import { TabId, Trip, TripStatus } from '../../types/travel';
 import { DestinationArt } from '../DestinationArt';
 
 interface DashboardViewProps {
   trips: Trip[];
   activeTrip: Trip | null;
-  currency: CurrencyCode;
   wishlistCount: number;
   isUnlocked: boolean;
   onUnlockGuest: () => void;
@@ -31,7 +29,6 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   trips,
   activeTrip,
-  currency,
   wishlistCount,
   isUnlocked,
   onUnlockGuest,
@@ -66,12 +63,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     onRefreshTrips();
     setTimeout(() => setIsRefreshing(false), 380);
   };
-
-  const activeEstimatedCost = activeTrip ? getTripEstimatedCost(activeTrip) : 0;
-  const budgetUtilization =
-    activeTrip && activeTrip.budgetInr > 0
-      ? Math.min(100, Math.round((activeEstimatedCost / activeTrip.budgetInr) * 100))
-      : 0;
 
   return (
     <div className="space-y-6">
@@ -181,12 +172,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* 4-Column Structured KPI Strip */}
+      {/* 3-Column Structured KPI Strip */}
       <section
         aria-label="Current journey summary"
-        className="grid grid-cols-1 overflow-hidden rounded-2xl border border-slate-200 bg-white sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-800 dark:bg-slate-900"
+        className="grid grid-cols-1 overflow-hidden rounded-2xl border border-slate-200 bg-white sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="border-b border-slate-200 p-5 sm:border-r lg:border-b-0 dark:border-slate-800">
+        <div className="border-b border-slate-200 p-5 sm:border-r sm:border-b-0 dark:border-slate-800">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             Current Journey
           </p>
@@ -201,18 +192,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               'Select a stored trip below'
             )}
-          </p>
-        </div>
-
-        <div className="border-b border-slate-200 p-5 lg:border-r lg:border-b-0 dark:border-slate-800">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Allocated Budget
-          </p>
-          <p className="mt-1.5 font-mono-num text-2xl font-bold text-emerald-700 dark:text-emerald-400">
-            {activeTrip ? formatMoney(activeTrip.budgetInr, currency) : '—'}
-          </p>
-          <p className="mt-1 font-mono-num text-xs text-slate-500 dark:text-slate-400">
-            Estimated Cost: {formatMoney(activeEstimatedCost, currency)} ({budgetUtilization}%)
           </p>
         </div>
 
@@ -239,8 +218,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="mt-1.5 font-display text-2xl font-bold text-slate-900 dark:text-white">
             {activeTrip ? activeTrip.pace : 'Balanced'}
           </p>
-          <p className="mt-1 font-mono-num text-xs text-slate-500 dark:text-slate-400">
-            For {activeTrip ? activeTrip.travelers : 2} Traveler(s)
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {activeTrip?.interests?.length
+              ? activeTrip.interests.slice(0, 3).join(' · ')
+              : 'Personalized pacing'}
           </p>
         </div>
       </section>
@@ -335,8 +316,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <th className="px-5 py-3">Trip ID</th>
                   <th className="px-5 py-3">Destination</th>
                   <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Budget</th>
-                  <th className="px-5 py-3 text-right">Travelers</th>
                   <th className="px-5 py-3 text-right">Revision</th>
                   <th className="px-5 py-3">Created</th>
                   <th className="px-5 py-3 text-right">Actions</th>
@@ -375,12 +354,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         >
                           {trip.status}
                         </span>
-                      </td>
-                      <td className="px-5 py-3.5 text-right font-mono-num font-medium text-slate-900 dark:text-slate-100">
-                        {formatMoney(trip.budgetInr, currency)}
-                      </td>
-                      <td className="px-5 py-3.5 text-right font-mono-num text-slate-600 dark:text-slate-300">
-                        {trip.travelers}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono-num text-slate-600 dark:text-slate-300">
                         v{trip.revision}

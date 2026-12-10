@@ -271,3 +271,115 @@ async def discover(
         )
 
     return places
+
+
+_TRANSIT_STOP_TYPES = frozenset(
+    {"bus_station", "subway_station", "train_station", "transit_station", "light_rail_station", "parking"}
+)
+
+
+async def verify_place_in_destination(query: str, destination: str) -> dict[str, Any]:
+    """Verify that ``query`` refers to a real place within ``destination``."""
+    settings = get_settings()
+    clean_query = query.strip()
+    clean_dest = destination.strip()
+    if not clean_query or not clean_dest:
+        return {"verified": False, "message": "Place name and destination are required."}
+    if not settings.ola_maps_api_key:
+        raise ProviderUnavailableError("olamaps", "OLA_MAPS_API_KEY is not configured.")
+
+    geo = await geocode(clean_dest, count=1)
+    if not geo:
+        return {"verified": False, "message": f"Could not resolve destination '{clean_dest}'."}
+    dest_lat, dest_lon = float(geo[0]["latitude"]), float(geo[0]["longitude"])
+
+    response = await request_with_retries(
+        "GET",
+        f"{settings.ola_maps_base_url.rstrip('/')}/places/v1/autocomplete",
+        provider_key="olamaps",
+        rate_limit_seconds=settings.ola_maps_rate_limit_seconds,
+        params={
+            "input": clean_query,
+            "location": f"{dest_lat},{dest_lon}",
+            "radius": 35000,
+            "strictbounds": "true",
+            "api_key": settings.ola_maps_api_key,
+        },
+    )
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise ProviderUnavailableError("olamaps", "Ola Maps autocomplete returned invalid JSON.") from exc
+
+    query_tokens = [t for t in clean_query.casefold().split() if len(t) >= 2]
+    wants_transit = any(w in clean_query.casefold() for w in ("station", "metro", "airport", "terminal", "parking"))
+
+    matched_pred: Optional[dict[str, Any]] = None
+    for pred in data.get("predictions") or []:
+        if not isinstance(pred, dict):
+            continue
+        types = {str(t).casefold() for t in (pred.get("types") or [])}
+        if not wants_transit and (types & _TRANSIT_STOP_TYPES):
+            continue
+        main_text = str(
+            (pred.get("structured_formatting") or {}).get("main_text")
+            or pred.get("description")
+            or ""
+        ).casefold()
+        if not wants_transit and any(w in main_text for w in ("metro station", "bus stop", "railway station", "parking")):
+            continue
+        if query_tokens and all(tok in main_text for tok in query_tokens):
+            matched_pred = pred
+            break
+
+    if matched_pred is None:
+        return {
+            "verified": False,
+            "message": f"'{clean_query}' was not found as a verified place in {clean_dest}.",
+        }
+
+    matched_main = str(
+        (matched_pred.get("structured_formatting") or {}).get("main_text") or ""
+    ).strip()
+    if matched_main.casefold() != clean_query.casefold():
+        global_geo = await geocode(clean_query, count=1)
+        if global_geo:
+            g_lat, g_lon = float(global_geo[0]["latitude"]), float(global_geo[0]["longitude"])
+            g_dist = haversine_km(dest_lat, dest_lon, g_lat, g_lon)
+            if g_dist > 60.0:
+                return {
+                    "verified": False,
+                    "message": (
+                        f"'{clean_query}' is located in {global_geo[0].get('display_name') or 'another city'}, "
+                        f"not in {clean_dest}."
+                    ),
+                }
+
+    detail = await _fetch_place_details(str(matched_pred["place_id"]), asyncio.Semaphore(1))
+    loc = ((detail or {}).get("geometry") or {}).get("location") or {}
+    lat = safe_float(loc.get("lat"))
+    lon = safe_float(loc.get("lng"))
+    if lat is not None and lon is not None:
+        dist = haversine_km(dest_lat, dest_lon, lat, lon)
+        if dist > 45.0:
+            return {
+                "verified": False,
+                "message": f"'{clean_query}' is {dist:.0f} km away and not in {clean_dest}.",
+            }
+
+    name = str(
+        (detail or {}).get("name")
+        or (matched_pred.get("structured_formatting") or {}).get("main_text")
+        or clean_query
+    )
+    address = (detail or {}).get("formatted_address") or matched_pred.get("description") or clean_dest
+    return {
+        "verified": True,
+        "place": {
+            "name": name,
+            "address": address,
+            "latitude": lat,
+            "longitude": lon,
+            "types": (detail or {}).get("types") or matched_pred.get("types") or [],
+        },
+    }
