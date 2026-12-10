@@ -417,7 +417,7 @@ export const DISRUPTION_PRESETS: Record<
   { label: string; payload: DisruptionSubmission }
 > = {
   storm: {
-    label: 'Preset: Amer Fort Severe Storm',
+    label: 'Preset: Severe Storm',
     payload: {
       disruptionType: 'Weather (Storm / Heavy Rain)',
       targetDay: 1,
